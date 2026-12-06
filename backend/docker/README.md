@@ -69,7 +69,8 @@ docker compose up -d postgres
 이미 만들어진 볼륨에는 자동으로 적용되지 않으므로 한 번 직접 실행한다. 여러 번 실행해도 안전하다.
 
 ```bash
-docker compose exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < postgres-init/007_analytics_ro.sql
+# postgres-init은 컨테이너의 /docker-entrypoint-initdb.d에 연결돼 있다 (bash, PowerShell 공통)
+docker compose exec postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -f /docker-entrypoint-initdb.d/007_analytics_ro.sql'
 ```
 
 대시보드를 실제 트래픽 없이 확인하려면 7일치 가짜 관측 데이터를 넣는다. `--clear`는 시드한 행만 지운다.
