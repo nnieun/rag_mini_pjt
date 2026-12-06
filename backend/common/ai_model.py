@@ -16,7 +16,7 @@ def get_llm_model(
     max_tokens: int = 512
 ):
     if not api_key:
-        raise ValueError("Set LLM_API_KEY or OPENAI_API_KEY in the .env file.")
+        raise ValueError("backend/.env에 OPENAI_API_KEY를 설정하세요.")
 
     return ChatOpenAI(
         model=model,
@@ -32,7 +32,7 @@ def get_llm_model(
 
 def get_embedding_model():
     if not API_KEY:
-        raise ValueError("Set LLM_API_KEY or OPENAI_API_KEY in the .env file.")
+        raise ValueError("backend/.env에 OPENAI_API_KEY를 설정하세요.")
 
     embedding_model = EMBEDDING_MODEL
     embeddings = OpenAIEmbeddings(

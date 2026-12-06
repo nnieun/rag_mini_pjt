@@ -5,7 +5,7 @@
 ```bash
 cd backend
 uv sync
-uv run uvicorn app.main:app --reload
+uv run python -m app --reload   # = uvicorn app.main:app, Windows에서도 PostgreSQL 동작
 ```
 
 Swagger UI는 `http://127.0.0.1:8000/docs`에서 확인한다.

@@ -41,6 +41,17 @@ ANSWERABILITY_PATTERN = re.compile(
 )
 
 
+FOLLOW_UP_INSTRUCTION = (
+    " 이번 질문은 이전 대화에 이어지는 후속 질문입니다. 답변의 첫 문장에서 사용자의 "
+    "후속 질문에 직접 답하세요. 예/아니요로 답할 수 있으면 '네,' 또는 '아니요,'로 "
+    "시작하고, 이전 답변을 두고 묻는 질문(중복인지, 왜 그런지, 무엇이 다른지, 맞는지)이면 "
+    "이전 답변과 무엇이 같고 무엇이 다른지 먼저 짚으세요. 그 다음에 필요한 만큼만 "
+    "근거를 설명하고, 이전 답변을 그대로 반복하지 마세요. 이전 대화는 맥락으로만 쓰고 "
+    "법령 내용에 대한 주장은 제공된 법령 근거의 [S번호]로만 뒷받침하세요. 이전 답변에 "
+    "대한 질문은 이전 대화와 법령 근거로 답할 수 있으면 ANSWERABLE:YES입니다."
+)
+
+
 class RAGPipeline:
     def __init__(
         self,
@@ -200,7 +211,12 @@ class RAGPipeline:
         bypass_cache: bool = False,
         retrieved_results: list[dict] | None = None,
         cache_question: str | None = None,
+        user_question: str | None = None,
+        conversation: str | None = None,
     ) -> AnswerResult:
+        """`question`은 검색에 쓴 질의다. 후속 질문이면 `user_question`(사용자가 실제로
+        쓴 문장)과 `conversation`(이전 질문·답변 요약)을 함께 넘겨, 모델이 검색 질의가
+        아니라 사용자의 질문에 먼저 답하게 한다."""
         question = question.strip()
         cache_key_question = (cache_question or question).strip()
         if len(question) < 2:
@@ -229,7 +245,8 @@ class RAGPipeline:
             )
 
         context, sources = self.build_context(results)
-        list_query = is_list_query(question)
+        follow_up = bool(user_question and conversation)
+        list_query = is_list_query(user_question if follow_up else question)
         list_instruction = ""
         if list_query:
             list_instruction = (
@@ -259,9 +276,21 @@ class RAGPipeline:
                 "없는 경우에만 다른 설명이나 인용을 덧붙이지 말고 정확히 '"
                 f"{ABSTENTION_PHRASE}.' 한 문장만 출력하세요. 일부 내용만 "
                 "확인할 수 있다면 확인 가능한 내용만 근거와 함께 답하고, "
-                f"확인할 수 없는 내용을 추측하지 마세요.{list_instruction}",
+                f"확인할 수 없는 내용을 추측하지 마세요.{list_instruction}"
+                + (FOLLOW_UP_INSTRUCTION if follow_up else ""),
             ),
-            ("human", f"질문: {question}\n\n법령 근거:\n{context}"),
+            (
+                "human",
+                (
+                    f"이전 대화:\n{conversation}\n\n"
+                    f"사용자의 후속 질문: {user_question}\n"
+                    f"(검색에 쓴 질의: {question})\n\n법령 근거:\n{context}\n\n"
+                    f"다시 한 번: 첫 문장은 '{user_question}'에 대한 직접 답이어야 합니다. "
+                    "이전 답변의 형식(조문 목록, 개수 안내)을 따라 하지 마세요."
+                )
+                if follow_up
+                else f"질문: {question}\n\n법령 근거:\n{context}",
+            ),
         ]
         response = await retry_rate_limit(
             lambda: self.llm.ainvoke(messages),
@@ -283,6 +312,11 @@ class RAGPipeline:
                 related_ids = extract_cited_source_ids(answer)
             if related_ids:
                 sources = filter_unique_sources(sources, related_ids)
+        elif follow_up:
+            # 후속 질문은 검색 후보가 넓을 수 있어, 답변에서 실제로 인용한 근거만 남긴다.
+            cited = set(extract_cited_source_ids(answer))
+            if cited:
+                sources = [source for source in sources if source.source_id in cited]
 
         answer_sources = [] if is_pure_abstention(answer) else sources
         total_relevant = len(answer_sources)

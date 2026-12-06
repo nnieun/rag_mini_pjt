@@ -4,10 +4,16 @@ from dotenv import load_dotenv
 
 load_dotenv(override=True)
 
-# OPENAI_API_KEY = os.getenv("OPENAI_API_KEY")
-
-API_KEY = os.getenv("LLM_API_KEY") or os.getenv("OPENAI_API_KEY")
-BASE_URL = os.getenv("LLM_BASE_URL") or None
+# LLM과 임베딩이 같은 키를 쓴다. OPENAI_API_KEY가 기본이다.
+# OPENAI_API_KEY가 있으면 공식 OpenAI 엔드포인트를 쓴다(다른 주소는 OPENAI_BASE_URL로만 지정).
+# OPENAI_API_KEY가 비어 있을 때만 예전 이름 LLM_API_KEY/LLM_BASE_URL(OpenAI 호환 게이트웨이)을 읽는다.
+OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "").strip()
+if OPENAI_API_KEY:
+    API_KEY = OPENAI_API_KEY
+    BASE_URL = os.getenv("OPENAI_BASE_URL", "").strip() or None
+else:
+    API_KEY = os.getenv("LLM_API_KEY", "").strip() or None
+    BASE_URL = os.getenv("LLM_BASE_URL", "").strip() or None
 
 MODEL = os.getenv("LLM_MODEL", "gpt-5.4-mini")
 TEMPERATURE = os.getenv("LLM_TEMPERATURE", 2)

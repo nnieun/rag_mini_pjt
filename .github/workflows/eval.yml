@@ -1,0 +1,156 @@
+name: eval
+
+# 실제 임베딩 API를 쓰는 검색 회귀 평가. 비용이 들기 때문에 PR마다 돌리지 않고
+# 수동 실행과 주 1회(월요일 09:00 KST)만 돈다.
+# 필요한 저장소 Secrets: OPENAI_API_KEY (필수)
+on:
+  workflow_dispatch:
+    inputs:
+      baseline:
+        description: "Recall@5 기준값 (README 8.2 Hybrid(C))"
+        default: "0.8929"
+      tolerance:
+        description: "허용 하락폭"
+        default: "0.02"
+      sql_llm_eval:
+        description: "Text-to-SQL 평가도 실제 LLM으로 실행"
+        type: boolean
+        default: false
+  schedule:
+    - cron: "0 0 * * 1"
+
+concurrency:
+  group: eval
+  cancel-in-progress: false
+
+defaults:
+  run:
+    working-directory: backend
+
+env:
+  RAG_ANSWER_CACHE_ENABLED: "false"
+  RAG_RERANK_PRELOAD: "false"
+  RAG_CHECKPOINT_ENABLED: "false"
+  RAG_TRACE_STORE_ENABLED: "false"
+  RAG_COMPLIANCE_STORE_ENABLED: "false"
+
+jobs:
+  retrieval:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      qdrant:
+        image: qdrant/qdrant:v1.15.4
+        ports: ["6333:6333"]
+    env:
+      OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+      QDRANT_URL: http://localhost:6333
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check secrets
+        run: |
+          if [ -z "$OPENAI_API_KEY" ]; then
+            echo "::error::OPENAI_API_KEY secret이 없습니다. Settings > Secrets and variables > Actions에 추가하세요."
+            exit 1
+          fi
+
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+          cache-dependency-glob: backend/uv.lock
+
+      - name: Install dependencies
+        run: uv sync --frozen --python 3.12
+
+      - name: Wait for Qdrant
+        run: |
+          for i in $(seq 1 30); do
+            curl -fs http://localhost:6333/readyz && exit 0
+            sleep 2
+          done
+          echo "::error::Qdrant가 준비되지 않았습니다." && exit 1
+
+      - name: Index AI Basic Act
+        run: uv run python scripts/index_law.py --recreate --skip-references-db
+
+      - name: Retrieval regression (Recall@5)
+        run: |
+          mkdir -p eval/results/ci
+          uv run python eval/retrieval_regression.py \
+            --baseline "${{ inputs.baseline || '0.8929' }}" \
+            --tolerance "${{ inputs.tolerance || '0.02' }}" \
+            --out eval/results/ci/retrieval_regression.csv \
+            --summary eval/results/ci/retrieval_summary.json | tee eval/results/ci/retrieval.log
+
+      - name: Job summary
+        if: always()
+        run: |
+          if [ -f eval/results/ci/retrieval_summary.json ]; then
+            {
+              echo "### 검색 회귀 평가"
+              echo '```json'
+              cat eval/results/ci/retrieval_summary.json
+              echo '```'
+              tail -n 20 eval/results/ci/retrieval.log
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: retrieval-regression
+          path: backend/eval/results/ci/
+          if-no-files-found: ignore
+
+  sql:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_DB: ai_basic_law
+          POSTGRES_USER: aiuser
+          POSTGRES_PASSWORD: ci_password
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U aiuser -d ai_basic_law"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      DATABASE_URL: postgresql://aiuser:ci_password@localhost:5432/ai_basic_law
+      ANALYTICS_DATABASE_URL: postgresql://analytics_ro:analytics_ro_local_password@localhost:5432/ai_basic_law
+      OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+          cache-dependency-glob: backend/uv.lock
+
+      - name: Install dependencies
+        run: uv sync --frozen --python 3.12
+
+      - name: Apply schema and seed 7 days of usage data
+        run: |
+          for file in docker/postgres-init/*.sql; do
+            psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -q -f "$file"
+          done
+          uv run python scripts/seed_observability.py
+
+      - name: SQL set check (gold queries pass validation and run)
+        run: uv run python eval/run_sql_eval.py --gold --no-write
+
+      - name: Text-to-SQL with the real LLM
+        if: ${{ inputs.sql_llm_eval && env.OPENAI_API_KEY != '' }}
+        run: |
+          uv run python eval/run_sql_eval.py | tee sql_eval.log
+          tail -n 25 sql_eval.log >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sql-eval
+          path: backend/eval/results/sql_eval_*
+          if-no-files-found: ignore

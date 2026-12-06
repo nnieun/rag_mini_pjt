@@ -57,3 +57,25 @@ docker compose up -d postgres
 ```
 
 `docker compose down -v`는 Qdrant 데이터 볼륨까지 함께 삭제하므로 사용하지 않는다.
+
+## 사용량 분석용 읽기 전용 계정 (analytics_ro)
+
+`postgres-init/007_analytics_ro.sql`은 SQL 에이전트가 쓰는 `analytics_ro` 역할을 만든다.
+
+- `request_runs`, `model_calls`, `tool_calls`, `compliance_runs` 네 테이블만 SELECT 할 수 있다.
+- 세션은 항상 읽기 전용(`default_transaction_read_only=on`)이고 쿼리는 5초가 지나면 취소된다.
+- 비밀번호 기본값(`analytics_ro_local_password`)은 로컬 개발용이다. 외부에 여는 DB에서는 `ALTER ROLE analytics_ro PASSWORD '...'`로 바꾸고 `.env`의 `ANALYTICS_DATABASE_URL`도 맞춘다.
+
+이미 만들어진 볼륨에는 자동으로 적용되지 않으므로 한 번 직접 실행한다. 여러 번 실행해도 안전하다.
+
+```bash
+# postgres-init은 컨테이너의 /docker-entrypoint-initdb.d에 연결돼 있다 (bash, PowerShell 공통)
+docker compose exec postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -f /docker-entrypoint-initdb.d/007_analytics_ro.sql'
+```
+
+대시보드를 실제 트래픽 없이 확인하려면 7일치 가짜 관측 데이터를 넣는다. `--clear`는 시드한 행만 지운다.
+
+```bash
+uv run python scripts/seed_observability.py          # 넣기 (다시 실행하면 지우고 새로 넣음)
+uv run python scripts/seed_observability.py --clear  # 시드 데이터만 삭제
+```

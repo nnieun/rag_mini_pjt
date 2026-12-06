@@ -199,3 +199,42 @@ Hallucination 발생률 = Hallucination이 발생한 답변 수 / 전체 답변 
 
 검색 지표가 좋아도 답변의 근거 충실성이 낮으면 최종 시스템이 개선된 것으로 판단하지 않는다.
 
+
+## 7. Text-to-SQL(사용량 분석) 평가
+
+`eval/sql_set.jsonl`은 사용량 분석 에이전트(`agents/sql_agent.py`)용 30문항이다. 문항마다 분류(volume, errors, latency, tokens, cache, compliance), 질문, gold SQL이 있다.
+
+| 지표 | 정의 |
+|---|---|
+| 실행 성공률 | 에이전트 쿼리가 검증(`validate_sql`)을 통과하고 `analytics_ro`로 실행된 비율 |
+| Execution Accuracy (EX) | 에이전트 쿼리 결과가 gold SQL 결과와 같은 비율. 행은 순서 없는 다중집합으로, 열 순서·이름은 무시, 숫자는 소수 둘째 자리 반올림 |
+
+```bash
+uv run python scripts/seed_observability.py      # 7일치 시드 데이터
+uv run python eval/run_sql_eval.py --gold         # 평가셋 자체 점검 (100%가 정상)
+uv run python eval/run_sql_eval.py                # 실제 LLM 평가 -> eval/results/sql_eval_<시각>.{csv,json,md}
+```
+
+gold와 예측을 같은 시각에 실행하므로 `now()` 기준 기간 조건도 비교할 수 있다. 다만 "어제"는 DB 시간대(UTC 기본) 기준이다.
+
+## 8. 답변 품질 반복 평가와 사람 검수
+
+`eval/evaluate_quality.py`는 답변 가능한 30문항을 5번씩 답하게 하고(답변 캐시는 건너뜀) LLM Judge로 채점한다. 비율 지표에는 Wilson 95% 신뢰구간을 붙인다. 30문항 수준에서는 구간이 넓으므로 점추정만 보고 비교하지 않는다.
+
+```bash
+uv run python eval/evaluate_quality.py                          # 30문항 × 5회 (LLM 호출 약 300번)
+uv run python eval/evaluate_quality.py --runs 1 --answer-count 10   # 빠른 확인
+uv run python eval/evaluate_quality.py --with-compliance        # 컴플라이언스 20문항 판정 정확도도 함께
+```
+
+| 산출물 | 내용 |
+|---|---|
+| `quality_summary_<시각>.json/.md` | 평균 점수, 정답·근거 충실·환각 비율(Wilson CI), 반복 간 일관성, 거절 정확도, 컴플라이언스 정확도 |
+| `answer_quality_<시각>.csv` | 문항·반복별 답변과 Judge 점수 |
+| `human_scoring_<시각>.csv` | 사람 채점 템플릿. `human_correctness`(0~2), `human_faithfulness`(0~2), `human_hallucination`(true/false)을 채운다 |
+
+사람 채점을 채운 뒤 Judge와의 일치도를 본다. 점수(0~2)는 quadratic weighted kappa, 환각은 일반 Cohen's kappa다. 0.6 이상(substantial)이면 Judge 점수를 지표로 써도 된다고 본다.
+
+```bash
+uv run python eval/agreement.py eval/results/human_scoring_<시각>.csv
+```
