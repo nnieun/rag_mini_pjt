@@ -136,6 +136,16 @@ uv run python scripts/tool_failure_report.py --days 7 --llm    # SQL 에이전�
 
 **교훈.** 사람에게 보내는 메시지는 "값이 없을 때"를 따로 테스트한다.
 
+### 2.10 Windows에서 PostgreSQL 비동기 연결 실패
+
+**증상.** Windows PowerShell에서 `scripts/index_law.py`를 실행하면 Qdrant 색인은 끝나지만 `Psycopg cannot use the 'ProactorEventLoop' to run in async mode`가 반복되고 `article_references` 저장을 건너뛰었다.
+
+**원인.** Windows의 기본 asyncio 루프는 ProactorEventLoop인데 psycopg 비동기 모드는 이 루프를 지원하지 않는다. uvicorn 0.54도 Windows에서는 ProactorEventLoop를 쓴다. 개발과 CI가 Linux라서 드러나지 않았다.
+
+**해결.** `common/event_loop.py`에 `run_async()`(Windows에서 `loop_factory=asyncio.SelectorEventLoop`)를 두고 스크립트·평가 스크립트 12개가 이것으로 시작하게 했다. API 서버는 `python -m app`으로 띄우면 Windows에서 uvicorn에 SelectorEventLoop 팩토리를 넘긴다. stdio MCP 서버는 시작할 때 Selector 정책을 설정한다.
+
+**교훈.** 사용자가 쓰는 OS에서 한 번은 실행해 봐야 한다. 진입점마다 `asyncio.run`을 직접 부르지 말고 공용 함수 하나로 모으면 이런 플랫폼 차이를 한 곳에서 고칠 수 있다.
+
 ---
 
 ## 3. 장애 주입으로 확인한 동작

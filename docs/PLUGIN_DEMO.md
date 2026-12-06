@@ -18,7 +18,7 @@ Claude Desktop / Inspector ─ MCP (stdio) ──> python -m mcp_server ─┘
 
 ```bash
 cd backend
-uv run uvicorn app.main:app --port 8000
+uv run python -m app --port 8000
 uv run python scripts/mcp_demo.py --url http://localhost:8000/mcp > ../docs/PLUGIN_DEMO.result.md
 ```
 

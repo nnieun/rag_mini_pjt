@@ -480,7 +480,7 @@ uv run python eval/evaluate_quality.py --answer-count 10
 
 ```bash
 cd backend
-uv run uvicorn app.main:app --reload
+uv run python -m app --reload   # = uvicorn app.main:app, Windows에서도 PostgreSQL 동작
 ```
 
 다른 터미널에서 프론트엔드 실행:
@@ -625,7 +625,7 @@ Qdrant가 이미 실행 중이면 `docker compose up -d postgres`로 PostgreSQL�
 
 ```bash
 cd backend
-uv run uvicorn app.main:app --reload
+uv run python -m app --reload   # = uvicorn app.main:app, Windows에서도 PostgreSQL 동작
 ```
 
 - API 문서: `http://127.0.0.1:8000/docs`
