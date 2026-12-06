@@ -574,8 +574,7 @@ uv run jupyter lab
 ```dotenv
 LAW_API_OC=발급받은_OC
 
-LLM_API_KEY=API_KEY
-LLM_BASE_URL=OPENAI_COMPATIBLE_BASE_URL
+OPENAI_API_KEY=sk-...
 LLM_MODEL=gpt-5.4-mini
 EMBEDDING_MODEL=text-embedding-3-small
 
@@ -596,7 +595,7 @@ RAG_CACHE_TTL_DAYS=30
 RAG_CACHE_VERSION=conditional-rerank-v8
 ```
 
-OpenAI를 직접 사용하면 `OPENAI_API_KEY`를 사용할 수도 있다. `.env`는 Git에 커밋하지 않는다.
+LLM과 임베딩은 모두 `OPENAI_API_KEY`를 쓴다. OpenAI 호환 게이트웨이를 쓸 때만 `OPENAI_API_KEY`를 비우고 예전 이름 `LLM_API_KEY`/`LLM_BASE_URL`을 넣는다. `.env`는 Git에 커밋하지 않는다.
 
 Qdrant와 PostgreSQL 실행:
 

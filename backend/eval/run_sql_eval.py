@@ -6,7 +6,7 @@ Metrics
   (rows compared as a multiset; column order and names are ignored, numbers are
   rounded to 2 decimals)
 
-    # 실제 LLM으로 (ANALYTICS_DATABASE_URL, LLM_API_KEY 필요, 먼저 scripts/seed_observability.py)
+    # 실제 LLM으로 (ANALYTICS_DATABASE_URL, OPENAI_API_KEY 필요, 먼저 scripts/seed_observability.py)
     uv run python eval/run_sql_eval.py
 
     # LLM 없이 평가셋 자체 점검: gold SQL이 모두 검증을 통과하고 실행되는지

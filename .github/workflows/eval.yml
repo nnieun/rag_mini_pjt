@@ -2,7 +2,7 @@ name: eval
 
 # 실제 임베딩 API를 쓰는 검색 회귀 평가. 비용이 들기 때문에 PR마다 돌리지 않고
 # 수동 실행과 주 1회(월요일 09:00 KST)만 돈다.
-# 필요한 저장소 Secrets: LLM_API_KEY (필수), LLM_BASE_URL (OpenAI 호환 게이트웨이를 쓸 때)
+# 필요한 저장소 Secrets: OPENAI_API_KEY (필수)
 on:
   workflow_dispatch:
     inputs:
@@ -43,16 +43,15 @@ jobs:
         image: qdrant/qdrant:v1.15.4
         ports: ["6333:6333"]
     env:
-      LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
-      LLM_BASE_URL: ${{ secrets.LLM_BASE_URL }}
+      OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
       QDRANT_URL: http://localhost:6333
     steps:
       - uses: actions/checkout@v4
 
       - name: Check secrets
         run: |
-          if [ -z "$LLM_API_KEY" ]; then
-            echo "::error::LLM_API_KEY secret이 없습니다. Settings > Secrets and variables > Actions에 추가하세요."
+          if [ -z "$OPENAI_API_KEY" ]; then
+            echo "::error::OPENAI_API_KEY secret이 없습니다. Settings > Secrets and variables > Actions에 추가하세요."
             exit 1
           fi
 
@@ -121,8 +120,7 @@ jobs:
     env:
       DATABASE_URL: postgresql://aiuser:ci_password@localhost:5432/ai_basic_law
       ANALYTICS_DATABASE_URL: postgresql://analytics_ro:analytics_ro_local_password@localhost:5432/ai_basic_law
-      LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
-      LLM_BASE_URL: ${{ secrets.LLM_BASE_URL }}
+      OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
     steps:
       - uses: actions/checkout@v4
 
@@ -145,7 +143,7 @@ jobs:
         run: uv run python eval/run_sql_eval.py --gold --no-write
 
       - name: Text-to-SQL with the real LLM
-        if: ${{ inputs.sql_llm_eval && env.LLM_API_KEY != '' }}
+        if: ${{ inputs.sql_llm_eval && env.OPENAI_API_KEY != '' }}
         run: |
           uv run python eval/run_sql_eval.py | tee sql_eval.log
           tail -n 25 sql_eval.log >> "$GITHUB_STEP_SUMMARY"
