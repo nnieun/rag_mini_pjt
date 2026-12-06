@@ -120,6 +120,11 @@ export default function App() {
   // 근거 패널이 보여 줄 답변. null이면 현재 답변, 숫자면 이전 대화 턴.
   const [evidenceTurn, setEvidenceTurn] = useState<number | null>(null);
   const viewVersion = useRef(0);
+  const versionCounter = useRef(0);
+  // 답변을 기다리는 새 질문과 그 요청이 붙어 있는 화면 버전. 사이드바에서 다시 누르면
+  // 같은 요청에 다시 붙고, 새 요청을 또 보내지 않는다.
+  const pendingRequests = useRef(new Map<string, number>());
+  const [pendingQuestions, setPendingQuestions] = useState<string[]>([]);
 
   const runQuestion = async (
     rawQuestion: string,
@@ -131,7 +136,7 @@ export default function App() {
     if (normalized.length < 2 || (loading && !interrupt)) return;
     // 사이드바에서 다른 질문을 고르면 진행 중인 요청은 화면에서 분리하고
     // 끝나면 완료 알림으로만 알려 줍니다.
-    if (interrupt) viewVersion.current += 1;
+    if (interrupt) viewVersion.current = ++versionCounter.current;
     const requestViewVersion = viewVersion.current;
     const completedPreviousTurns = followUp && result && !refresh
       ? [...previousTurns, { question: submittedQuestion, result }]
@@ -166,6 +171,12 @@ export default function App() {
       return;
     }
     setResult(null); setLoading(true);
+    if (!followUp) {
+      // 답변을 기다리지 않고 바로 최근 질문에 올린다.
+      setRecentQuestions((current) => [normalized, ...current.filter((item) => item !== normalized)].slice(0, 5));
+      pendingRequests.current.set(normalized, requestViewVersion);
+      setPendingQuestions((current) => [...current.filter((item) => item !== normalized), normalized]);
+    }
     try {
       const response = await askLaw(
         normalized,
@@ -174,9 +185,6 @@ export default function App() {
         conversationRoot || normalized,
       );
       setResultCache((current) => ({ ...current, [cacheKey]: response }));
-      if (!followUp) {
-        setRecentQuestions((current) => [normalized, ...current.filter((item) => item !== normalized)].slice(0, 5));
-      }
       if (viewVersion.current !== requestViewVersion) {
         setCompletionNotification({
           question: normalized,
@@ -192,8 +200,26 @@ export default function App() {
       setErrorBusy(requestError instanceof ApiError && requestError.busy ? { retryAfter: requestError.retryAfter } : null);
       setError(requestError instanceof Error ? requestError.message : "백엔드 연결에 실패했습니다.");
     } finally {
+      if (!followUp && pendingRequests.current.get(normalized) === requestViewVersion) {
+        pendingRequests.current.delete(normalized);
+        setPendingQuestions((current) => current.filter((item) => item !== normalized));
+      }
       if (viewVersion.current === requestViewVersion) setLoading(false);
     }
+  };
+
+  const openRecentQuestion = (item: string) => {
+    const pendingVersion = pendingRequests.current.get(item);
+    if (pendingVersion === undefined) {
+      void runQuestion(item, false, false, true);
+      return;
+    }
+    if (viewVersion.current === pendingVersion) return; // 이미 보고 있는 질문
+    // 아직 답변을 만드는 중인 질문이면 그 요청에 다시 붙는다.
+    viewVersion.current = pendingVersion;
+    setEvidenceTurn(null); setScreen("answer"); setSubmittedQuestion(item); setConversationRoot(item);
+    setPreviousTurns([]); setResult(null); setError(""); setErrorBusy(null); setSelectedClaim("");
+    setShowAllSources(false); setMobileNavOpen(false); setLoading(true);
   };
 
   const submitQuestion = (event: FormEvent) => { event.preventDefault(); void runQuestion(question, false, screen === "answer"); };
@@ -217,10 +243,10 @@ export default function App() {
       });
     });
   };
-  const startNewQuestion = () => { viewVersion.current += 1; setLoading(false); setEvidenceTurn(null); setScreen("empty"); setQuestion(""); setSubmittedQuestion(""); setConversationRoot(""); setResult(null); setPreviousTurns([]); setError(""); setErrorBusy(null); setMobileNavOpen(false); setEvidenceOpen(false); setShowAllSources(false); setSelectedClaim(""); };
+  const startNewQuestion = () => { viewVersion.current = ++versionCounter.current; setLoading(false); setEvidenceTurn(null); setScreen("empty"); setQuestion(""); setSubmittedQuestion(""); setConversationRoot(""); setResult(null); setPreviousTurns([]); setError(""); setErrorBusy(null); setMobileNavOpen(false); setEvidenceOpen(false); setShowAllSources(false); setSelectedClaim(""); };
   const openCompletedAnswer = () => {
     if (!completionNotification) return;
-    viewVersion.current += 1;
+    viewVersion.current = ++versionCounter.current;
     setLoading(false);
     setEvidenceTurn(null);
     setScreen("answer");
@@ -275,7 +301,7 @@ export default function App() {
         <div className="mobile-sidebar-head"><strong>법령리서치 AI</strong><button aria-label="메뉴 닫기" onClick={() => setMobileNavOpen(false)}><Icon name="close" /></button></div>
         <button className="new-question" onClick={startNewQuestion}><Icon name="plus" />새 질문</button>
         <nav className="primary-nav"><button className={`nav-item ${mode === "qa" ? "active" : ""}`} onClick={() => { setMode("qa"); setMobileNavOpen(false); }}><Icon name="message" />질문 기록</button><button className={`nav-item ${mode === "compliance" ? "active" : ""}`} onClick={() => { setMode("compliance"); setMobileNavOpen(false); }}><Icon name="check" />준수 점검</button><button className={`nav-item ${mode === "usage" ? "active" : ""}`} onClick={() => { setMode("usage"); setMobileNavOpen(false); }}><Icon name="chart" />사용량 분석</button><button className={`nav-item ${mode === "references" ? "active" : ""}`} onClick={() => { setMode("references"); setMobileNavOpen(false); }}><Icon name="graph" />조문 관계</button></nav>
-        <div className="recent-section"><div className="recent-section-head"><div className="section-label">최근 질문</div>{recentQuestions.length > 0 && <button onClick={() => setDeleteTarget("all")}>전체 삭제</button>}</div>{recentQuestions.length === 0 && <p className="recent-empty">아직 질문 기록이 없습니다.</p>}{recentQuestions.map((item) => <div className={`recent-item-row ${conversationRoot === item ? "selected" : ""}`} key={item}><button className="recent-item" onClick={() => void runQuestion(item, false, false, true)}><span>{item}</span><small>이 세션</small></button><button className="recent-delete" aria-label={`${item} 삭제`} title="질문 기록 삭제" onClick={() => setDeleteTarget(item)}><Icon name="close" size={14} /></button></div>)}</div>
+        <div className="recent-section"><div className="recent-section-head"><div className="section-label">최근 질문</div>{recentQuestions.length > 0 && <button onClick={() => setDeleteTarget("all")}>전체 삭제</button>}</div>{recentQuestions.length === 0 && <p className="recent-empty">아직 질문 기록이 없습니다.</p>}{recentQuestions.map((item) => <div className={`recent-item-row ${conversationRoot === item ? "selected" : ""}`} key={item}><button className="recent-item" onClick={() => openRecentQuestion(item)}><span>{item}</span><small className={pendingQuestions.includes(item) ? "recent-pending" : ""}>{pendingQuestions.includes(item) ? "답변 작성 중…" : "이 세션"}</small></button><button className="recent-delete" aria-label={`${item} 삭제`} title="질문 기록 삭제" onClick={() => setDeleteTarget(item)}><Icon name="close" size={14} /></button></div>)}</div>
         <div className="sidebar-status"><div><span className={`status-dot ${error ? "status-error" : ""}`} />{error ? "백엔드 연결 확인 필요" : "법령 데이터 연결"}</div><p>대한민국 국가법령정보센터<br />법령 원문 기준</p></div>
       </aside>
       {mobileNavOpen && <button className="scrim" aria-label="메뉴 닫기" onClick={() => setMobileNavOpen(false)} />}

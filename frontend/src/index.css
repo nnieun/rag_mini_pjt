@@ -472,3 +472,4 @@ button { border: 0; cursor: pointer; }
 .graph-links span { color: #5f6b7d; }
 .graph-detail blockquote { margin: 0; padding: 12px 14px; border-left: 3px solid #d5dce6; background: #f7f9fc; white-space: pre-wrap; font-size: 13.5px; line-height: 1.7; max-height: 320px; overflow-y: auto; }
 .conversation-inner.reference-inner { width: min(1180px, calc(100% - 48px)); }
+.recent-item small.recent-pending { color: #9a6b00; }
