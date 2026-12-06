@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
-import { askLaw, reportUrl } from "./api";
+import { ApiError, askLaw, reportUrl } from "./api";
 import CompliancePanel from "./compliance/CompliancePanel";
 import UsageDashboard from "./analytics/UsageDashboard";
 import ReferenceGraphPanel from "./references/ReferenceGraphPanel";
@@ -111,10 +111,13 @@ export default function App() {
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const [errorBusy, setErrorBusy] = useState<{ retryAfter: number | null } | null>(null);
   const [copied, setCopied] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<string | "all" | null>(null);
   const [completionNotification, setCompletionNotification] = useState<CompletionNotification | null>(null);
   const [showAllSources, setShowAllSources] = useState(false);
+  // 근거 패널이 보여 줄 답변. null이면 현재 답변, 숫자면 이전 대화 턴.
+  const [evidenceTurn, setEvidenceTurn] = useState<number | null>(null);
   const viewVersion = useRef(0);
 
   const runQuestion = async (
@@ -152,7 +155,8 @@ export default function App() {
       setConversationRoot(normalized);
     }
 
-    setScreen("answer"); setSubmittedQuestion(normalized); setQuestion(""); setError(""); setEvidenceOpen(true); setShowAllSources(false); setMobileNavOpen(false); setSelectedClaim("");
+    setEvidenceTurn(null);
+    setScreen("answer"); setSubmittedQuestion(normalized); setQuestion(""); setError(""); setErrorBusy(null); setEvidenceOpen(true); setShowAllSources(false); setMobileNavOpen(false); setSelectedClaim("");
     if (cachedResult) {
       setLoading(false);
       setResult(cachedResult);
@@ -184,6 +188,7 @@ export default function App() {
       setEvidenceOpen(response.sources.length > 0);
     } catch (requestError) {
       if (viewVersion.current !== requestViewVersion) return;
+      setErrorBusy(requestError instanceof ApiError && requestError.busy ? { retryAfter: requestError.retryAfter } : null);
       setError(requestError instanceof Error ? requestError.message : "백엔드 연결에 실패했습니다.");
     } finally {
       if (viewVersion.current === requestViewVersion) setLoading(false);
@@ -191,11 +196,14 @@ export default function App() {
   };
 
   const submitQuestion = (event: FormEvent) => { event.preventDefault(); void runQuestion(question, false, screen === "answer"); };
-  const selectCitation = (sourceId: string, claim: string) => {
-    const sourceIndex = result?.sources.findIndex(
+  const selectCitation = (sourceId: string, claim: string, turn: number | null = null) => {
+    const target = turn === null ? result : previousTurns[turn]?.result;
+    const sourceIndex = target?.sources.findIndex(
       (source) => source.source_id === sourceId,
     ) ?? -1;
-    if (sourceIndex >= initialSourceCount) setShowAllSources(true);
+    if (turn !== evidenceTurn) setShowAllSources(false);
+    if (sourceIndex >= (target?.displayed_count || 5)) setShowAllSources(true);
+    setEvidenceTurn(turn);
     setSelectedCitation(sourceId);
     setSelectedClaim(claim);
     setArticleOpen(sourceId);
@@ -208,11 +216,12 @@ export default function App() {
       });
     });
   };
-  const startNewQuestion = () => { viewVersion.current += 1; setLoading(false); setScreen("empty"); setQuestion(""); setSubmittedQuestion(""); setConversationRoot(""); setResult(null); setPreviousTurns([]); setError(""); setMobileNavOpen(false); setEvidenceOpen(false); setShowAllSources(false); setSelectedClaim(""); };
+  const startNewQuestion = () => { viewVersion.current += 1; setLoading(false); setEvidenceTurn(null); setScreen("empty"); setQuestion(""); setSubmittedQuestion(""); setConversationRoot(""); setResult(null); setPreviousTurns([]); setError(""); setErrorBusy(null); setMobileNavOpen(false); setEvidenceOpen(false); setShowAllSources(false); setSelectedClaim(""); };
   const openCompletedAnswer = () => {
     if (!completionNotification) return;
     viewVersion.current += 1;
     setLoading(false);
+    setEvidenceTurn(null);
     setScreen("answer");
     setSubmittedQuestion(completionNotification.question);
     setConversationRoot(
@@ -249,12 +258,13 @@ export default function App() {
   };
   const copyAnswer = async () => { if (!result) return; await navigator.clipboard.writeText(result.answer); setCopied(true); window.setTimeout(() => setCopied(false), 1400); };
 
-  const initialSourceCount = result?.displayed_count || 5;
-  const visibleSources = result
-    ? (showAllSources ? result.sources : result.sources.slice(0, initialSourceCount))
+  const panelResult = evidenceTurn === null ? result : previousTurns[evidenceTurn]?.result ?? null;
+  const initialSourceCount = panelResult?.displayed_count || 5;
+  const visibleSources = panelResult
+    ? (showAllSources ? panelResult.sources : panelResult.sources.slice(0, initialSourceCount))
     : [];
-  const remainingSourceCount = result
-    ? Math.max(0, result.sources.length - visibleSources.length)
+  const remainingSourceCount = panelResult
+    ? Math.max(0, panelResult.sources.length - visibleSources.length)
     : 0;
 
   return <main className="app-shell">
@@ -277,20 +287,20 @@ export default function App() {
         </div> : <div className="conversation-inner">
           {previousTurns.map((turn, turnIndex) => <div className="conversation-turn" key={`${turnIndex}-${turn.question}`}>
             <div className="question-header"><div><span className="eyebrow">질문</span><h1>{turn.question}</h1></div></div>
-            <article className="answer-card"><div className="answer-heading"><div className="ai-mark"><Icon name="sparkle" size={18} /></div><div><span>AI 답변</span><small>{turn.result.sources.length > 0 ? `조문 근거 ${turn.result.sources.length}개를 확인했습니다` : "AI 기본법 근거에서 답을 확인하지 못했습니다"}</small></div></div><div className="answer-content"><h2>근거 기반 답변</h2><AnswerBody text={turn.result.answer} selected="" onCitation={() => undefined} /><div className="answer-note"><strong>안내</strong><p>검색된 AI 기본법 원문 기반 답변이며 법률 자문을 대신하지 않습니다.</p></div></div></article>
+            <article className="answer-card"><div className="answer-heading"><div className="ai-mark"><Icon name="sparkle" size={18} /></div><div><span>AI 답변</span><small>{turn.result.sources.length > 0 ? `조문 근거 ${turn.result.sources.length}개를 확인했습니다` : "AI 기본법 근거에서 답을 확인하지 못했습니다"}</small></div></div><div className="answer-content"><h2>근거 기반 답변</h2><AnswerBody text={turn.result.answer} selected={evidenceTurn === turnIndex ? selectedCitation : ""} onCitation={(sourceId, claim) => selectCitation(sourceId, claim, turnIndex)} /><div className="answer-note"><strong>안내</strong><p>검색된 AI 기본법 원문 기반 답변이며 법률 자문을 대신하지 않습니다.</p></div></div></article>
           </div>)}
           <div className="question-header"><div><span className="eyebrow">질문</span><h1>{submittedQuestion}</h1></div></div>
           <article className="answer-card"><div className="answer-heading"><div className="ai-mark"><Icon name="sparkle" size={18} /></div><div><span>AI 답변</span><small>{loading ? "관련 법령을 검색하고 있습니다" : result ? (result.sources.length > 0 ? `조문 근거 ${result.sources.length}개를 확인했습니다` : "AI 기본법 근거에서 답을 확인하지 못했습니다") : "답변을 생성하지 못했습니다"}</small></div></div><div className="answer-content">
             {loading && <div className="loading-state"><span className="loading-spinner" />근거를 검색하고 답변을 작성하는 중입니다…</div>}
-            {error && <div className="error-state"><strong>연결 오류</strong><p>{error}</p><button onClick={() => void runQuestion(submittedQuestion, false, previousTurns.length > 0)}>다시 시도</button></div>}
-            {result && <><h2>근거 기반 답변</h2><AnswerBody text={result.answer} selected={selectedCitation} onCitation={selectCitation} /><div className="answer-note"><strong>안내</strong><p>검색된 AI 기본법 원문 기반 답변이며 법률 자문을 대신하지 않습니다.</p></div></>}
+            {error && <div className={`error-state ${errorBusy ? "busy-state" : ""}`}><strong>{errorBusy ? "잠시만 기다려 주세요" : "연결 오류"}</strong><p>{error}{errorBusy?.retryAfter ? ` (약 ${errorBusy.retryAfter}초 뒤)` : ""}</p><button onClick={() => void runQuestion(submittedQuestion, false, previousTurns.length > 0)}>다시 시도</button></div>}
+            {result && <><h2>근거 기반 답변</h2><AnswerBody text={result.answer} selected={evidenceTurn === null ? selectedCitation : ""} onCitation={(sourceId, claim) => selectCitation(sourceId, claim)} /><div className="answer-note"><strong>안내</strong><p>검색된 AI 기본법 원문 기반 답변이며 법률 자문을 대신하지 않습니다.</p></div></>}
           </div>{result && <div className="answer-footer"><div><button onClick={() => void copyAnswer()}><Icon name={copied ? "check" : "copy"} size={16} />{copied ? "복사됨" : "답변 복사"}</button><button onClick={() => void runQuestion(submittedQuestion, true, previousTurns.length > 0)}><Icon name="search" size={15} />다시 검색</button></div><span>{result.method}{result.cache_hit ? " · PostgreSQL Cache" : ""}</span></div>}</article>
           {result && <div className="process-panel"><button className="process-trigger" onClick={() => setProcessOpen(!processOpen)}><span><Icon name="check" size={16} />검색 과정 보기</span><span className="process-summary">검색 조문 {result.retrieved_articles.length}개 · {result.sources.length > 0 ? `근거 ${result.sources.length}개` : "답변 근거 없음"} · {result.cache_hit ? `기존 검색 ${(result.processing_ms / 1000).toFixed(1)}초 · 캐시 조회 ${(result.elapsed_ms / 1000).toFixed(1)}초` : `${(result.elapsed_ms / 1000).toFixed(1)}초`}</span><Icon name="chevron" size={16} /></button>{processOpen && <div className="process-detail"><div><span>1</span><p><b>Hybrid 검색</b><small>Dense와 BM25 결과를 RRF로 결합</small></p></div>{result.method.includes("Reranking") && <div><span>2</span><p><b>정의형 조건부 리랭킹</b><small>정의 질문의 후보 조문을 Qwen으로 재정렬</small></p></div>}<div><span>{result.method.includes("Reranking") ? 3 : 2}</span><p><b>부모 조문 확장</b><small>검색 청크를 전체 조문 근거로 연결</small></p></div><div><span>{result.method.includes("Reranking") ? 4 : 3}</span><p><b>근거 기반 답변</b><small>근거에 없는 내용은 추측하지 않음</small></p></div></div>}</div>}
         </div>}
         {screen === "answer" && <form className="composer-wrap" onSubmit={submitQuestion}><div className="composer"><input aria-label="후속 질문" disabled={loading} onChange={(event) => setQuestion(event.target.value)} placeholder="후속 질문을 입력하세요" value={question} /><button aria-label="질문 보내기" className="send-button" disabled={loading} type="submit"><Icon name="send" size={17} /></button><span>AI 기본법 본문에서 근거를 찾아 답합니다</span></div></form>}
       </section>}
-      {mode === "qa" && screen === "answer" && result && result.sources.length > 0 && !evidenceOpen && <button className="evidence-restore" onClick={() => setEvidenceOpen(true)}><Icon name="file" size={17} />근거 조문 <span>{result.sources.length}</span></button>}
-      {mode === "qa" && screen === "answer" && result && result.sources.length > 0 && <aside className={`evidence-panel ${evidenceOpen ? "evidence-open" : ""}`}><div className="evidence-header"><div><h2>근거 조문</h2><span>현재 검색에서 관련 근거 {result.total_relevant || result.sources.length}개</span></div><button aria-label="근거 패널 닫기" onClick={() => setEvidenceOpen(false)}><Icon name="collapse" /></button></div><div className="evidence-tabs"><button className="active">인용 근거 <span>{result.total_relevant || result.sources.length}</span></button></div><div className="evidence-scroll">{visibleSources.map((source, index) => <article aria-current={selectedCitation === source.source_id ? "true" : undefined} className={`evidence-card ${selectedCitation === source.source_id ? "selected" : ""}`} data-source-id={source.source_id} key={source.source_id} onClick={() => { setSelectedCitation(source.source_id); setSelectedClaim(""); }}><div className="evidence-card-top"><span className="source-number">{index + 1}</span><span className="used-badge"><Icon name="check" size={11} />{source.source_id}</span></div><div className="law-name">인공지능 발전과 신뢰 기반 조성 등에 관한 기본법</div><div className="law-path">{sourceLocation(source)}</div><h3>{source.article}{source.title ? `(${source.title})` : ""}</h3><blockquote><HighlightedSource source={source} expanded={articleOpen === source.source_id} active={selectedCitation === source.source_id} claim={selectedClaim} /></blockquote>{source.content.length > 420 && <button className="full-article-button" onClick={(event) => { event.stopPropagation(); setArticleOpen(articleOpen === source.source_id ? "" : source.source_id); }}><Icon name="book" size={16} />{articleOpen === source.source_id ? "원문 접기" : "원문 전체 보기"}<Icon name="chevron" size={15} /></button>}<a href="https://www.law.go.kr/법령/인공지능발전과신뢰기반조성등에관한기본법" target="_blank" rel="noreferrer">국가법령정보센터에서 보기 <Icon name="external" size={14} /></a></article>)}{remainingSourceCount > 0 && <button className="more-sources-button" onClick={() => setShowAllSources(true)}>나머지 {remainingSourceCount}개 조문 보기 <Icon name="chevron" size={15} /></button>}<div className="source-notice"><Icon name="clock" size={16} /><p><b>원문 확인 안내</b><span>최신 개정 여부는 국가법령정보센터에서 다시 확인하세요.</span></p></div></div></aside>}
+      {mode === "qa" && screen === "answer" && panelResult && panelResult.sources.length > 0 && !evidenceOpen && <button className="evidence-restore" onClick={() => setEvidenceOpen(true)}><Icon name="file" size={17} />근거 조문 <span>{panelResult.sources.length}</span></button>}
+      {mode === "qa" && screen === "answer" && panelResult && panelResult.sources.length > 0 && <aside className={`evidence-panel ${evidenceOpen ? "evidence-open" : ""}`}><div className="evidence-header"><div><h2>근거 조문</h2><span>{evidenceTurn === null ? "현재 검색에서" : `이전 질문 "${previousTurns[evidenceTurn]?.question.slice(0, 20)}"의`} 관련 근거 {panelResult.total_relevant || panelResult.sources.length}개</span></div><button aria-label="근거 패널 닫기" onClick={() => setEvidenceOpen(false)}><Icon name="collapse" /></button></div><div className="evidence-tabs"><button className="active">인용 근거 <span>{panelResult.total_relevant || panelResult.sources.length}</span></button></div><div className="evidence-scroll">{visibleSources.map((source, index) => <article aria-current={selectedCitation === source.source_id ? "true" : undefined} className={`evidence-card ${selectedCitation === source.source_id ? "selected" : ""}`} data-source-id={source.source_id} key={source.source_id} onClick={() => { setSelectedCitation(source.source_id); setSelectedClaim(""); }}><div className="evidence-card-top"><span className="source-number">{index + 1}</span><span className="used-badge"><Icon name="check" size={11} />{source.source_id}</span></div><div className="law-name">인공지능 발전과 신뢰 기반 조성 등에 관한 기본법</div><div className="law-path">{sourceLocation(source)}</div><h3>{source.article}{source.title ? `(${source.title})` : ""}</h3><blockquote><HighlightedSource source={source} expanded={articleOpen === source.source_id} active={selectedCitation === source.source_id} claim={selectedClaim} /></blockquote>{source.content.length > 420 && <button className="full-article-button" onClick={(event) => { event.stopPropagation(); setArticleOpen(articleOpen === source.source_id ? "" : source.source_id); }}><Icon name="book" size={16} />{articleOpen === source.source_id ? "원문 접기" : "원문 전체 보기"}<Icon name="chevron" size={15} /></button>}<a href="https://www.law.go.kr/법령/인공지능발전과신뢰기반조성등에관한기본법" target="_blank" rel="noreferrer">국가법령정보센터에서 보기 <Icon name="external" size={14} /></a></article>)}{remainingSourceCount > 0 && <button className="more-sources-button" onClick={() => setShowAllSources(true)}>나머지 {remainingSourceCount}개 조문 보기 <Icon name="chevron" size={15} /></button>}<div className="source-notice"><Icon name="clock" size={16} /><p><b>원문 확인 안내</b><span>최신 개정 여부는 국가법령정보센터에서 다시 확인하세요.</span></p></div></div></aside>}
     </div>
     {completionNotification && (
       <div className="completion-toast" role="status">
