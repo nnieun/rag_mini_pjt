@@ -69,6 +69,7 @@ class ReferenceGraph:
         self.outgoing: dict[str, set[str]] = defaultdict(set)
         self.incoming: dict[str, set[str]] = defaultdict(set)
         self.chunks_by_article: dict[str, list[dict]] = defaultdict(list)
+        self.edge_paragraphs: dict[tuple[str, str], set[str]] = defaultdict(set)
         for chunk in chunks:
             source = re.sub(r"\s+", "", str(chunk.get("article") or ""))
             if not source:
@@ -78,6 +79,8 @@ class ReferenceGraph:
                 if ref["article"] != source:
                     self.outgoing[source].add(ref["article"])
                     self.incoming[ref["article"]].add(source)
+                    if ref["paragraph"]:
+                        self.edge_paragraphs[(source, ref["article"])].add(ref["paragraph"])
 
     @staticmethod
     def _order(article: str) -> tuple[int, int]:
@@ -102,6 +105,46 @@ class ReferenceGraph:
             for chunk in preferred:
                 documents.append({**chunk, "relation": relation, "related_to": article})
         return documents
+
+
+    def article_text(self, article: str, max_chars: int = 3000) -> str:
+        """Whole-article text: the article-level chunk if any, else the unique chunk texts."""
+        chunks = self.chunks_by_article.get(article, [])
+        whole = [c for c in chunks if c.get("unit_level") == "article"]
+        texts = [str(c.get("content") or "") for c in (whole or chunks)]
+        text = "\n".join(dict.fromkeys(t for t in texts if t))
+        return text if len(text) <= max_chars else text[:max_chars] + "…"
+
+    def as_graph(self, *, include_isolated: bool = False) -> dict[str, Any]:
+        """Nodes (articles) and edges (source cites target) for visualisation."""
+        linked = set(self.outgoing) | set(self.incoming)
+        articles = set(self.chunks_by_article) if include_isolated else linked
+        nodes = []
+        for article in sorted(articles, key=self._order):
+            first = (self.chunks_by_article.get(article) or [{}])[0]
+            chapter = str(first.get("chapter") or "")
+            nodes.append(
+                {
+                    "id": article,
+                    "title": str(first.get("title") or ""),
+                    "chapter": "" if chapter == "None" else chapter,
+                    "cites": len(self.outgoing.get(article, ())),
+                    "cited_by": len(self.incoming.get(article, ())),
+                    "text": self.article_text(article),
+                    # 본문 청크가 없는 조문(다른 조문이 인용만 하는 경우)
+                    "known": article in self.chunks_by_article,
+                }
+            )
+        edges = [
+            {
+                "source": source,
+                "target": target,
+                "paragraphs": sorted(self.edge_paragraphs.get((source, target), ())),
+            }
+            for source in sorted(self.outgoing, key=self._order)
+            for target in sorted(self.outgoing[source], key=self._order)
+        ]
+        return {"nodes": nodes, "edges": edges}
 
 
 def graph_for_retriever(retriever: Any) -> ReferenceGraph:

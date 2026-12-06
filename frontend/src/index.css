@@ -428,3 +428,45 @@ button { border: 0; cursor: pointer; }
 .usage-table td { padding: 7px 8px; border-bottom: 1px solid #eef1f5; }
 .usage-table th.numeric, .usage-table td.numeric { text-align: right; font-variant-numeric: tabular-nums; }
 .usage-row-count { display: block; margin-top: 6px; color: var(--text-secondary); font-size: 12px; }
+
+/* 조문 관계 그래프 */
+.reference-graph { --series-out: #257de0; --series-in: #f47230; --edge: #c5cdd8; padding-bottom: 60px; }
+.reference-graph h1 { font-size: 22px; margin: 0 0 6px; }
+.graph-legend { display: flex; flex-wrap: wrap; gap: 16px; align-items: center; margin: 0 0 12px; font-size: 13px; color: #344054; }
+.graph-legend span, .graph-links b { display: inline-flex; align-items: center; gap: 6px; }
+.graph-legend i, .graph-links i { display: inline-block; width: 18px; height: 2px; border-radius: 1px; }
+.legend-out { background: var(--series-out); }
+.legend-in { background: var(--series-in); }
+.legend-count { margin-left: auto; color: #5f6b7d; }
+.graph-layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
+.graph-canvas { overflow-x: auto; border: 1px solid #dfe5ed; border-radius: 12px; background: #fff; }
+.graph-canvas svg { display: block; }
+.graph-column { fill: #5f6b7d; font-size: 12px; font-weight: 600; }
+.graph-edge { fill: none; stroke: var(--edge); stroke-width: 1.5; }
+.graph-edge.edge-dim { opacity: .35; }
+.graph-edge.edge-out { stroke: var(--series-out); stroke-width: 2; }
+.graph-edge.edge-in { stroke: var(--series-in); stroke-width: 2; }
+.arrow-base { fill: var(--edge); }
+.arrow-out { fill: var(--series-out); }
+.arrow-in { fill: var(--series-in); }
+.graph-node { cursor: pointer; outline: none; }
+.graph-node rect { fill: #fff; stroke: #cfd8e3; stroke-width: 1; }
+.graph-node .node-id { font-size: 12px; font-weight: 700; fill: #172033; }
+.graph-node .node-title { font-size: 11px; fill: #5f6b7d; }
+.graph-node.node-dim { opacity: .45; }
+.graph-node.node-related rect { stroke: #98a2b3; }
+.graph-node.node-selected rect { fill: #173b6c; stroke: #173b6c; }
+.graph-node.node-selected text { fill: #fff; }
+.graph-node.node-unknown rect { stroke-dasharray: 4 3; }
+.graph-node:hover rect, .graph-node:focus-visible rect { stroke: #173b6c; stroke-width: 2; }
+.graph-detail { padding: 16px 18px; border: 1px solid #dfe5ed; border-radius: 12px; background: #fff; }
+.graph-detail-chapter { font-size: 12px; color: #5f6b7d; }
+.graph-detail h2 { margin: 2px 0 12px; font-size: 18px; }
+.graph-links { display: grid; gap: 8px; margin-bottom: 12px; font-size: 13px; }
+.graph-links div { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.graph-links b { min-width: 110px; font-weight: 600; }
+.graph-links button { padding: 3px 9px; border: 1px solid #dfe5ed; border-radius: 999px; background: #f7f9fc; color: #172033; font-size: 12.5px; }
+.graph-links button:hover { border-color: #173b6c; }
+.graph-links span { color: #5f6b7d; }
+.graph-detail blockquote { margin: 0; padding: 12px 14px; border-left: 3px solid #d5dce6; background: #f7f9fc; white-space: pre-wrap; font-size: 13.5px; line-height: 1.7; max-height: 320px; overflow-y: auto; }
+.conversation-inner.reference-inner { width: min(1180px, calc(100% - 48px)); }

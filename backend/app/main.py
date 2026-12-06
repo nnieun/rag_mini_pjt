@@ -22,6 +22,7 @@ from agents.compliance_runs import (
 )
 from app.analytics_api import router as analytics_router
 from app.compliance_api import router as compliance_router
+from app.law_api import router as law_router
 from common.answer_cache import PostgresAnswerCache
 from common.notifier import notifier_from_env
 from common.database import create_checkpoint_pool, create_database_pool
@@ -288,6 +289,7 @@ def create_app(
         application.router.routes.append(mcp_route(mcp_server))
     application.include_router(compliance_router)
     application.include_router(analytics_router)
+    application.include_router(law_router)
     report_dir = Path(__file__).resolve().parents[1] / "generated_reports"
     report_dir.mkdir(parents=True, exist_ok=True)
     application.mount("/reports", StaticFiles(directory=report_dir), name="reports")

@@ -172,3 +172,11 @@ export async function askAnalytics(question: string): Promise<AnalyticsAnswer> {
   });
   return parseJson<AnalyticsAnswer>(response);
 }
+
+export type ArticleNode = { id: string; title: string; chapter: string; cites: number; cited_by: number; text: string; known: boolean };
+export type ReferenceEdge = { source: string; target: string; paragraphs: string[] };
+export type ReferenceGraphData = { law_name: string; nodes: ArticleNode[]; edges: ReferenceEdge[] };
+
+export async function getReferenceGraph(includeIsolated = false): Promise<ReferenceGraphData> {
+  return parseJson<ReferenceGraphData>(await fetch(`${API_BASE_URL}/law/references/graph?include_isolated=${includeIsolated}`));
+}
