@@ -22,6 +22,7 @@ Graph: ingest -> profile -> agent <-> tools -> assess -> validate
 import json
 import logging
 import operator
+import os
 import re
 import uuid
 from collections.abc import Awaitable, Callable
@@ -65,6 +66,7 @@ class ComplianceState(TypedDict, total=False):
     tool_trace: Annotated[list[dict[str, Any]], operator.add]
     assessment: dict[str, Any]
     assessment_method: str
+    fallback_reason: str
     citation_errors: list[str]
     citation_retries: int
     next_step: str
@@ -211,7 +213,41 @@ CATEGORY_KEYWORDS: dict[str, tuple[str, ...]] = {
 }
 
 
-def rule_based_assessment(profile: ServiceProfile, sources: dict[str, dict], description: str = "") -> ComplianceAssessment:
+RULE_FALLBACK_NOTE = "LLM 판단을 쓰지 못해 키워드와 프로필로 판단함"
+
+
+def describe_llm_error(error: BaseException) -> str:
+    """LLM 판정이 실패한 이유를 사람이 읽을 한 줄로."""
+    name = type(error).__name__
+    text = str(error)
+    lowered = text.lower()
+    if name == "LengthFinishReasonError" or "length limit" in lowered or "max_tokens" in lowered:
+        return "출력 길이 한도 초과(RAG_COMPLIANCE_MAX_TOKENS를 늘리세요)"
+    if "429" in text or "rate limit" in lowered:
+        return "LLM 사용량 한도(429)"
+    if name in {"AuthenticationError", "PermissionDeniedError"} or "401" in text:
+        return "API 키 인증 실패(OPENAI_API_KEY 확인)"
+    if name in {"APITimeoutError", "TimeoutError"}:
+        return "LLM 응답 시간 초과"
+    if name == "ValidationError":
+        return "모델 출력이 점검 결과 형식에 맞지 않음"
+    if name == "BadRequestError":
+        return f"LLM 요청 거부: {text.splitlines()[0][:120] if text else name}"
+    return f"{name}: {text.splitlines()[0][:120]}" if text else name
+
+
+def with_max_tokens(llm: Any, max_tokens: int) -> Any:
+    """점검 결과는 의무 9개를 다 쓰므로 QA 답변보다 긴 출력 한도가 필요하다."""
+    current = getattr(llm, "max_tokens", None)
+    copy = getattr(llm, "model_copy", None)
+    if not callable(copy) or current is None or current >= max_tokens:
+        return llm
+    return copy(update={"max_tokens": max_tokens})
+
+
+def rule_based_assessment(
+    profile: ServiceProfile, sources: dict[str, dict], description: str = "", reason: str = ""
+) -> ComplianceAssessment:
     """Deterministic assessment from the profile and keywords.
 
     Used when the LLM assessment fails, and as a baseline in evaluation.
@@ -261,7 +297,7 @@ def rule_based_assessment(profile: ServiceProfile, sources: dict[str, dict], des
         is_generative=generative,
         obligations=obligations,
         confidence=0.4,
-        assumptions=["LLM 판단을 쓰지 못해 키워드와 프로필로 판단함"],
+        assumptions=[f"{RULE_FALLBACK_NOTE} (원인: {reason})" if reason else RULE_FALLBACK_NOTE],
         summary="규칙 기반 자동 판단 결과",
     )
 
@@ -277,7 +313,10 @@ def build_compliance_graph(
     checkpointer: Any | None = None,
     max_tool_calls: int = MAX_TOOL_CALLS,
 ):
-    llm = llm if llm is not None else getattr(pipeline, "llm", None)
+    if llm is None:
+        llm = with_max_tokens(
+            getattr(pipeline, "llm", None), int(os.getenv("RAG_COMPLIANCE_MAX_TOKENS", "4096"))
+        )
     tool_models = [REGISTRY[name].args_model for name in AGENT_TOOLS]
 
     async def ingest(state: ComplianceState) -> dict[str, Any]:
@@ -300,7 +339,10 @@ def build_compliance_graph(
                 )
                 extracted = ServiceProfile.model_validate(result)
             except Exception as error:
-                logger.warning("서비스 프로필 추출 실패, 빈 프로필로 진행: %s", error)
+                logger.warning(
+                    "준수 점검 서비스 프로필 추출 실패 -> 빈 프로필로 진행 (원인: %s) %s: %s",
+                    describe_llm_error(error), type(error).__name__, error,
+                )
         data = extracted.model_dump()
         return {
             "profile": data,
@@ -381,6 +423,7 @@ def build_compliance_graph(
         profile_model = ServiceProfile.model_validate(state.get("profile") or {})
         evidence = "\n".join(format_source(sid, doc) for sid, doc in sources.items()) or "근거 없음"
         structured = getattr(llm, "with_structured_output", None)
+        reason = "모델이 구조화 출력을 지원하지 않음"
         if callable(structured):
             prompt = ASSESS_PROMPT.format(
                 obligations="\n".join(f"- {key}: {value}" for key, value in OBLIGATIONS.items()),
@@ -407,9 +450,13 @@ def build_compliance_graph(
                 assessment = ComplianceAssessment.model_validate(result)
                 return {"assessment": assessment.model_dump(), "assessment_method": "llm"}
             except Exception as error:
-                logger.warning("LLM 판정 실패, 규칙 기반 판정으로 대체: %s", error)
-        fallback = rule_based_assessment(profile_model, sources, state.get("description", ""))
-        return {"assessment": fallback.model_dump(), "assessment_method": "rule"}
+                reason = describe_llm_error(error)
+                logger.warning(
+                    "준수 점검 LLM 판정 실패 -> 규칙 기반 판정 사용 (원인: %s) %s: %s",
+                    reason, type(error).__name__, error,
+                )
+        fallback = rule_based_assessment(profile_model, sources, state.get("description", ""), reason)
+        return {"assessment": fallback.model_dump(), "assessment_method": "rule", "fallback_reason": reason}
 
     async def validate(state: ComplianceState) -> dict[str, Any]:
         sources = state.get("sources") or {}
@@ -496,6 +543,8 @@ def summarize_update(node: str, update: dict[str, Any] | None) -> dict[str, Any]
         event["tool_call_count"] = update.get("tool_call_count")
     elif node == "assess":
         event["method"] = update.get("assessment_method")
+        if update.get("fallback_reason"):
+            event["fallback_reason"] = update["fallback_reason"]
     elif node == "validate":
         event["citation_errors"] = len(update.get("citation_errors") or [])
         event["next"] = update.get("next_step")

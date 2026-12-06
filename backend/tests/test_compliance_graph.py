@@ -163,6 +163,8 @@ class ComplianceGraphTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((assessment.high_impact, assessment.high_impact_categories), ("yes", ["사"]))
         by_article = {item.article: item for item in assessment.obligations}
         self.assertEqual(by_article["제33조제1항"].source_ids, ["S1"])
+        # 왜 규칙 기반으로 갔는지 보고서의 가정에 남는다.
+        self.assertIn("원인: RuntimeError: structured output failed", assessment.assumptions[0])
 
     async def test_short_description_is_rejected(self):
         with self.assertRaises(ValueError):

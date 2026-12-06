@@ -7,6 +7,7 @@ export type ComplianceEvent = {
   calls?: { name: string; status: string }[];
   tool_call_count?: number;
   method?: string;
+  fallback_reason?: string;
   citation_errors?: number;
   next?: string;
   review?: string;
@@ -48,7 +49,7 @@ export function describeEvent(event: ComplianceEvent): Omit<ProgressStep, "key" 
       return { label: "조문 검색", detail: `${calls.length}건${failed ? ` (실패·생략 ${failed})` : ""} · 누적 ${event.tool_call_count ?? calls.length}회` };
     }
     case "assess":
-      return { label: "의무 판정", detail: event.method === "rule" ? "규칙 기반 판정으로 대체" : "" };
+      return { label: "의무 판정", detail: event.method === "rule" ? `규칙 기반 판정으로 대체${event.fallback_reason ? ` (원인: ${event.fallback_reason})` : ""}` : "" };
     case "validate":
       return {
         label: "근거 인용 검증",

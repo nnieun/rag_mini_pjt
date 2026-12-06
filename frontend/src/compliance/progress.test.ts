@@ -33,3 +33,10 @@ describe("compliance progress", () => {
     expect(statusLabel("awaiting_approval")).toBe("사람 검토 대기");
   });
 });
+
+describe("assess fallback reason", () => {
+  it("규칙 기반 대체 원인을 보여 준다", () => {
+    const steps = applyEvent([], { step: "assess", method: "rule", fallback_reason: "출력 길이 한도 초과" });
+    expect(steps.at(-1)?.detail).toBe("규칙 기반 판정으로 대체 (원인: 출력 길이 한도 초과)");
+  });
+});
