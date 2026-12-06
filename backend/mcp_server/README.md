@@ -8,7 +8,10 @@
 |---|---|---|
 | 도구 | `search_law(query, top_k=5)` | Hybrid 검색(Dense + BM25 + RRF)으로 관련 조문. `query` 2~1000자, `top_k` 1~20 |
 | 도구 | `get_article(article_number)` | 특정 조문을 조·항·호 단위 원문으로. 없는 조문이면 오류 |
+| 도구 | `get_related_articles(article_number, direction, max_articles)` | 이 조문이 인용하는 조문(out)과 이 조문을 인용하는 조문(in) |
 | 도구 | `ask_law(question)` | LangGraph 에이전트 답변과 출처. `RAG_MCP_ASK_ENABLED=false`로 숨김 |
+| 도구 | `create_compliance_report(service_description)` | 준수 점검 에이전트 실행, 판정과 PDF 링크. `RAG_MCP_COMPLIANCE_ENABLED=false`로 숨김 |
+| 도구 | `query_usage(question)` | 사용량·오류·토큰을 자연어로 조회(읽기 전용 SQL). HTTP `/mcp`에서 `ANALYTICS_DATABASE_URL`이 있을 때만. `RAG_MCP_ANALYTICS_ENABLED=false`로 숨김 |
 | 리소스 | `law://ai-basic-act/toc` | 조 번호와 제목 목차 |
 | 리소스 | `law://ai-basic-act/articles/{n}` | 제n조 원문 텍스트 |
 | 프롬프트 | `compliance_check(service_description)` | 서비스 설명을 받아 의무 점검표를 만드는 지시문 |
@@ -43,6 +46,7 @@ FastAPI 앱이 이미 불러온 파이프라인과 에이전트를 같이 쓴다
 | `RAG_MCP_ALLOWED_HOSTS` | `127.0.0.1:*,localhost:*,[::1]:*` | DNS rebinding 방지용 Host 허용 목록. `*`면 검사 안 함 |
 | `RAG_MCP_ALLOWED_ORIGINS` | localhost 출처 | 허용 Origin |
 | `RAG_MCP_ASK_ENABLED` | `true` | `ask_law` 노출 |
+| `RAG_MCP_ANALYTICS_ENABLED` | `true` | `query_usage` 노출. 사용량 데이터가 보이므로 외부에 열 때는 `RAG_MCP_TOKEN`도 설정 |
 
 외부에 열 때는 `RAG_MCP_TOKEN`과 `RAG_MCP_ALLOWED_HOSTS`를 반드시 설정한다.
 
