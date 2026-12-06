@@ -131,6 +131,7 @@ class MiddlewareWriteTest(unittest.TestCase):
                 "RAG_ANSWER_CACHE_ENABLED": "false",
                 "RAG_RERANK_PRELOAD": "false",
                 "RAG_TRACE_STORE_ENABLED": "false",
+                "RAG_CHECKPOINT_ENABLED": "false",
             },
         )
         patcher.start()

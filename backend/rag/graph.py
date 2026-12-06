@@ -3,7 +3,7 @@
 import asyncio
 import os
 import re
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 from langgraph.graph import END, START, StateGraph
 from typing_extensions import TypedDict
@@ -16,6 +16,16 @@ from rag.tools import execute_tool
 from rag.validators import validate_answer
 from documents.pdf_report import create_answer_pdf
 from common.telemetry import tool_call_scope
+
+
+MAX_REMEMBERED_TURNS = 3
+
+
+def append_recent_turns(
+    left: list[dict[str, Any]] | None, right: list[dict[str, Any]] | None
+) -> list[dict[str, Any]]:
+    """턴을 이어 붙이되 최근 MAX_REMEMBERED_TURNS개만 체크포인트에 남긴다."""
+    return ((left or []) + (right or []))[-MAX_REMEMBERED_TURNS:]
 
 
 class RAGGraphState(TypedDict, total=False):
@@ -37,6 +47,35 @@ class RAGGraphState(TypedDict, total=False):
     answer_result: AnswerResult
     validation_errors: list[str]
     artifact_url: str
+    # 체크포인터가 있으면 thread_id별로 대화 턴이 누적되되, 최근 턴만 남긴다.
+    turns: Annotated[list[dict[str, Any]], append_recent_turns]
+
+
+def checkpoint_serde():
+    """체크포인트에 들어가는 우리 dataclass만 역직렬화를 허용하는 직렬화기."""
+    from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
+
+    return JsonPlusSerializer(
+        allowed_msgpack_modules=[("rag.models", "AnswerResult"), ("rag.models", "Source")]
+    )
+
+# 매 질문마다 초기화해야 하는 필드. 체크포인터는 이전 턴의 최종 상태를 이어받으므로
+# 여기서 비우지 않으면 이전 턴의 artifact_url·documents 등이 다음 턴 라우팅에 섞인다.
+TURN_RESET: dict[str, Any] = {
+    "standalone_question": "",
+    "cache_question": "",
+    "rewritten_question": "",
+    "analysis": {},
+    "use_reranking": False,
+    "tool_name": "",
+    "tool_arguments": {},
+    "documents": [],
+    "relevance": 0.0,
+    "retrieval_retries": 0,
+    "answer_retries": 0,
+    "validation_errors": [],
+    "artifact_url": "",
+}
 
 
 def _rule_analysis(question: str) -> RequestAnalysis:
@@ -106,9 +145,58 @@ def grade_answer(answer: str, source_count: int) -> bool:
     return source_count > 0 and bool(re.search(r"\[S\d+\]", answer))
 
 
-def build_rag_graph(pipeline: RAGPipeline):
+ROUTABLE_TOOLS = {"SearchLaw", "GetArticle", "CreatePdf"}
+PDF_TERMS = ("pdf", "피디에프")
+TOOL_ROUTING_PROMPT = (
+    "AI 기본법 질문에 필요한 도구 하나를 선택하세요. "
+    "특정 조문 번호가 있으면 GetArticle을 사용하세요. "
+    "이전 답변을 PDF로 만들어 달라는 요청은 CreatePdf를 사용하세요."
+)
+
+
+def select_tool_by_rule(
+    question: str,
+    search_question: str,
+    rewritten_question: str,
+    analysis: RequestAnalysis,
+) -> tuple[str, dict[str, Any]]:
+    """Deterministic routing used when the LLM cannot or does not pick a tool."""
+    if any(term in question.lower() for term in PDF_TERMS):
+        return "CreatePdf", {"title": "AI 기본법 답변 보고서", "include_sources": True}
+    if analysis.article_number:
+        return "GetArticle", {"article_number": analysis.article_number}
+    return "SearchLaw", {
+        "query": rewritten_question,
+        "top_k": 20 if is_list_query(search_question) else 5,
+    }
+
+
+async def select_tool_by_llm(
+    llm: Any, question: str
+) -> tuple[str, dict[str, Any]] | None:
+    """Ask the LLM to pick a tool. Returns None so the caller keeps the rule choice."""
+    bind_tools = getattr(llm, "bind_tools", None)
+    if not callable(bind_tools):
+        return None
+    try:
+        response = await bind_tools([SearchLaw, GetArticle, CreatePdf]).ainvoke(
+            [("system", TOOL_ROUTING_PROMPT), ("human", question)]
+        )
+    except Exception:
+        return None
+    calls = getattr(response, "tool_calls", None) or []
+    if not calls:
+        return None
+    name = str(calls[0].get("name", ""))
+    if name not in ROUTABLE_TOOLS:
+        return None
+    return name, dict(calls[0].get("args") or {})
+
+
+def build_rag_graph(pipeline: RAGPipeline, checkpointer: Any | None = None):
     async def resolve_follow_up(state: RAGGraphState) -> dict[str, Any]:
-        history = state.get("history", [])[-3:]
+        # 클라이언트가 보낸 history가 우선이고, 없으면 체크포인트에 남은 이전 턴을 쓴다.
+        history = (state.get("history") or state.get("turns") or [])[-MAX_REMEMBERED_TURNS:]
         question = state["question"].strip()
         if not history:
             return {"standalone_question": question, "cache_question": question}
@@ -181,54 +269,33 @@ def build_rag_graph(pipeline: RAGPipeline):
                     }
                 except Exception:
                     pass
-        tool_name = "GetArticle" if analysis.article_number else "SearchLaw"
-        arguments: dict[str, Any] = (
-            {"article_number": analysis.article_number}
-            if analysis.article_number
-            else {
-                "query": base["rewritten_question"],
-                "top_k": 20 if is_list_query(search_question) else 5,
-            }
+        # 1) 규칙으로 기본 도구를 정하고 2) LLM이 고르면 그 선택을 따른다.
+        tool_name, arguments = select_tool_by_rule(
+            state["question"], search_question, base["rewritten_question"], analysis
         )
-        if any(term in state["question"].lower() for term in ("pdf", "피디에프")):
-            tool_name = "CreatePdf"
-            arguments = {"title": "AI 기본법 답변 보고서", "include_sources": True}
 
         if os.getenv("RAG_LLM_TOOL_ROUTING_ENABLED", "true").lower() in {
             "1", "true", "yes", "on"
         }:
-            bind_tools = getattr(pipeline.llm, "bind_tools", None)
-            if callable(bind_tools):
-                try:
-                    response = await bind_tools([SearchLaw, GetArticle, CreatePdf]).ainvoke(
-                        [
-                            (
-                                "system",
-                                "AI 기본법 질문에 필요한 도구 하나를 선택하세요. "
-                                "특정 조문 번호가 있으면 GetArticle을 사용하세요. "
-                                "이전 답변을 PDF로 만들어 달라는 요청은 CreatePdf를 사용하세요.",
-                            ),
-                            ("human", search_question),
-                        ]
-                    )
-                    calls = getattr(response, "tool_calls", [])
-                    if calls:
-                        tool_name = str(calls[0]["name"])
-                        arguments = dict(calls[0]["args"])
-                except Exception:
-                    pass
+            # 후속 질문 재작성 과정에서 "PDF로 만들어줘" 같은 요청 의도가 빠지지 않도록
+            # 원래 요청과 검색용 질의를 함께 준다.
+            routing_input = (
+                f"현재 요청: {state['question']}\n검색용 질의: {search_question}"
+                if search_question != state["question"]
+                else search_question
+            )
+            selected = await select_tool_by_llm(pipeline.llm, routing_input)
+            if selected is not None:
+                tool_name, arguments = selected
 
-        if any(term in state["question"].lower() for term in ("pdf", "피디에프")):
-            tool_name = "CreatePdf"
-            arguments = {"title": "AI 기본법 답변 보고서", "include_sources": True}
         if tool_name == "SearchLaw":
-            arguments["query"] = base["rewritten_question"]
+            arguments = {**arguments, "query": base["rewritten_question"]}
         return {**base, "tool_name": tool_name, "tool_arguments": arguments}
 
     async def run_tool(state: RAGGraphState) -> dict[str, Any]:
         if state["tool_name"] == "CreatePdf":
             args = CreatePdf.model_validate(state["tool_arguments"])
-            history = state.get("history", [])
+            history = state.get("history") or state.get("turns") or []
             if not history:
                 raise ValueError("PDF로 만들 이전 답변이 없습니다.")
             latest = history[-1]
@@ -311,6 +378,20 @@ def build_rag_graph(pipeline: RAGPipeline):
             "use_reranking": True,
         }
 
+    async def remember(state: RAGGraphState) -> dict[str, Any]:
+        result = state.get("answer_result")
+        if result is None or state.get("artifact_url"):
+            return {}
+        return {
+            "turns": [
+                {
+                    "question": state["question"],
+                    "answer": result.answer[:8000],
+                    "source_articles": [source.article for source in result.sources],
+                }
+            ]
+        }
+
     builder = StateGraph(RAGGraphState)
     builder.add_node("resolve_follow_up", resolve_follow_up)
     builder.add_node("analyze_and_select_tool", analyze)
@@ -320,6 +401,7 @@ def build_rag_graph(pipeline: RAGPipeline):
     builder.add_node("generate", generate)
     builder.add_node("validate", validate)
     builder.add_node("prepare_retry", prepare_retry)
+    builder.add_node("remember", remember)
     builder.add_edge(START, "resolve_follow_up")
     builder.add_edge("resolve_follow_up", "analyze_and_select_tool")
     builder.add_edge("analyze_and_select_tool", "execute_tool")
@@ -333,19 +415,25 @@ def build_rag_graph(pipeline: RAGPipeline):
         },
     )
     builder.add_edge("artifact_response", END)
+    builder.add_edge("remember", END)
     builder.add_edge("rewrite_query", "execute_tool")
     builder.add_edge("generate", "validate")
     builder.add_conditional_edges(
-        "validate", route_validation, {"retry": "prepare_retry", "end": END}
+        "validate", route_validation, {"retry": "prepare_retry", "end": "remember"}
     )
     builder.add_edge("prepare_retry", "generate")
-    return builder.compile()
+    return builder.compile(checkpointer=checkpointer)
 
 
 class LangGraphRAG:
-    def __init__(self, pipeline: RAGPipeline):
+    def __init__(self, pipeline: RAGPipeline, checkpointer: Any | None = None):
         self.pipeline = pipeline
         self.graph = build_rag_graph(pipeline)
+        # thread_id가 있는 요청만 체크포인터 그래프를 쓴다. 없는 요청까지 저장하면
+        # 일회성 thread가 체크포인트 테이블에 쌓인다.
+        self.memory_graph = (
+            build_rag_graph(pipeline, checkpointer) if checkpointer is not None else None
+        )
         self.timeout_seconds = float(os.getenv("RAG_GRAPH_TIMEOUT_SECONDS", "120"))
 
     async def answer(
@@ -356,17 +444,18 @@ class LangGraphRAG:
         history: list[dict[str, Any]] | None = None,
         thread_id: str | None = None,
     ) -> AnswerResult:
-        state = await asyncio.wait_for(
-            self.graph.ainvoke(
-                {
-                    "question": question,
-                    "bypass_cache": bypass_cache,
-                    "history": history or [],
-                    "thread_id": thread_id or "",
-                    "retrieval_retries": 0,
-                    "answer_retries": 0,
-                }
-            ),
-            timeout=self.timeout_seconds,
-        )
+        turn_input = {
+            **TURN_RESET,
+            "question": question,
+            "bypass_cache": bypass_cache,
+            "history": history or [],
+            "thread_id": thread_id or "",
+        }
+        if thread_id and self.memory_graph is not None:
+            run = self.memory_graph.ainvoke(
+                turn_input, config={"configurable": {"thread_id": thread_id}}
+            )
+        else:
+            run = self.graph.ainvoke(turn_input)
+        state = await asyncio.wait_for(run, timeout=self.timeout_seconds)
         return state["answer_result"]
