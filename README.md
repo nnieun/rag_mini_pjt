@@ -3,6 +3,10 @@
 [![backend](https://github.com/nnieun/rag_mini_pjt/actions/workflows/backend.yml/badge.svg)](https://github.com/nnieun/rag_mini_pjt/actions/workflows/backend.yml)
 [![agent-api](https://github.com/nnieun/rag_mini_pjt/actions/workflows/agent-api.yml/badge.svg)](https://github.com/nnieun/rag_mini_pjt/actions/workflows/agent-api.yml)
 [![frontend](https://github.com/nnieun/rag_mini_pjt/actions/workflows/frontend.yml/badge.svg)](https://github.com/nnieun/rag_mini_pjt/actions/workflows/frontend.yml)
+[![integration](https://github.com/nnieun/rag_mini_pjt/actions/workflows/integration.yml/badge.svg)](https://github.com/nnieun/rag_mini_pjt/actions/workflows/integration.yml)
+[![eval](https://github.com/nnieun/rag_mini_pjt/actions/workflows/eval.yml/badge.svg)](https://github.com/nnieun/rag_mini_pjt/actions/workflows/eval.yml)
+
+> **AI 기본법 원문에 근거해 답하고, 서비스의 고영향 AI 해당 여부를 점검하고, 그 사용 기록을 자연어로 분석하는 업무 특화 AI 에이전트 플랫폼.** 웹, MCP(Claude Code 플러그인), Discord에서 같은 도구를 쓴다.
 
 법률을 잘 모르는 사용자도 자연어 질문을 통해 **인공지능 발전과 신뢰 기반 조성 등에 관한 기본법**을 이해할 수 있도록 만드는 근거 기반 QA 프로젝트다.
 
@@ -17,6 +21,48 @@
 
 확장 API와 문서 입력 방법은 [API 실행 가이드](docs/API_GUIDE.md), 전체 확장 범위는 [LLM 서비스 확장 기획서](docs/LLM_SERVICE_EXPANSION_PROPOSAL.md), 버전별 변경 사항은 [변경 이력](CHANGELOG.md)을 참고한다. TypeScript 기반 문서 분류·추출 에이전트는 [agent-api/README.md](agent-api/README.md)에서 다룬다. LangGraph 도입 당시의 계획은 [LangGraph 확장 계획](docs/LANGGRAPH_EXTENSION_PLAN.md), PostgreSQL 전체 스키마 설계는 [PostgreSQL ERD](docs/POSTGRES_ERD.md)를 참고한다(ERD에 정의된 테이블 중 실제로 쓰는 것은 2절 참고).
 
+## 한눈에 보기
+
+| 기능 | 무엇을 하나 | 어디서 |
+|---|---|---|
+| 법령 QA | Hybrid Search(Dense + BM25 + RRF)로 근거를 찾고 `[S번호]` 인용으로 답변. 범위 밖 질문은 거절 | 웹, `POST /ask`, MCP `ask_law`, Discord `/law` |
+| 준수 점검 에이전트 | 서비스 설명서로 고영향 AI 해당 여부와 의무 체크리스트 판정. 고영향·저신뢰는 사람 승인 후 PDF | 웹 "준수 점검", MCP `create_compliance_report`, Discord `/compliance`·`/review` |
+| MCP 서버·클라이언트 | 법령 도구를 MCP로 제공(`/mcp`, stdio)하고, 외부 MCP 도구도 그래프에서 사용 | Claude Code 플러그인 `plugin/ai-basic-act` |
+| 사용량 분석 | 자연어 질문을 검증된 읽기 전용 SQL로 바꿔 요청·오류·토큰·점검 기록 조회 | 웹 "사용량 분석", `POST /analytics/ask`, MCP `query_usage` |
+| 조문 관계 | 같은 법 안의 조문 인용 관계 그래프 | 웹 "조문 관계", `GET /law/references/graph`, `GetRelatedArticles` |
+
+문서: [아키텍처](docs/ARCHITECTURE.md) · [현업 업무 분석](docs/BUSINESS_ANALYSIS.md) · [설계 결정(ADR)](docs/adr/README.md) · [오류 분석](docs/ERROR_ANALYSIS.md) · [플러그인 데모](docs/PLUGIN_DEMO.md) · [평가 가이드](backend/eval/EVALUATION_GUIDE.md)
+
+### 핵심 수치
+
+실제로 잰 값만 적었다. 실제 LLM이 필요한 신규 평가는 스크립트만 있고 아직 측정 전이다.
+
+| 지표 | 값 | 근거 |
+|---|---|---|
+| Retrieval Recall@5 / Hit@5 (45문항, Hybrid) | 0.8929 / 0.9286 | 8.2절. 주간 `eval.yml`이 0.02 넘게 떨어지면 실패 |
+| 정의형 질문(5문항) 리랭킹 후 MRR@5 | 1.000 | 8.3절 |
+| 환각 비율 (10문항, LLM Judge) | 0% | 9절. 30문항 × 5회 + Wilson CI 스크립트로 확대 예정 |
+| 범위 밖 질문 거절 | 5/5 | 9절 |
+| 준수 점검 판정 정확도 (20건, 게이트 85%) | 측정 전 | `eval/run_compliance.py` |
+| 사용량 질문 Execution Accuracy (30문항) | 측정 전 (평가셋 gold 점검 30/30) | `eval/run_sql_eval.py` |
+| SQL 안전장치 | 차단 쿼리 24종 테스트, DB 권한으로 이중 차단 | `tests/test_sql_agent.py`, [ADR 0004](docs/adr/0004-text-to-sql-defense-in-depth.md) |
+
+### JD 대응표
+
+| JD 항목 | 이 레포의 근거 | 이슈 |
+|---|---|---|
+| Agent 플랫폼 기능 개발 | 공용 도구 레지스트리(`rag/tools.py`, `config/tools.json`) 위에 QA·점검·분석 에이전트 3개 | [#14](https://github.com/nnieun/rag_mini_pjt/issues/14), [#3](https://github.com/nnieun/rag_mini_pjt/issues/3) |
+| Agent 실행·Tool 호출 | ReAct 루프(최대 8회), 도구 호출 채널·인자 해시 기록 | [#23](https://github.com/nnieun/rag_mini_pjt/issues/23)~[#25](https://github.com/nnieun/rag_mini_pjt/issues/25), [#18](https://github.com/nnieun/rag_mini_pjt/issues/18) |
+| MCP·Plugin 연계 | MCP 서버(HTTP·stdio), MCP 클라이언트, Claude Code 플러그인 | [`jd:mcp-plugin`](https://github.com/nnieun/rag_mini_pjt/issues?q=label%3Ajd%3Amcp-plugin) |
+| API·DB·업무시스템 연계 | PostgreSQL 관측·체크포인트·실행 기록, Discord 웹후크·봇 | [#5](https://github.com/nnieun/rag_mini_pjt/issues/5)~[#13](https://github.com/nnieun/rag_mini_pjt/issues/13), [#28](https://github.com/nnieun/rag_mini_pjt/issues/28), [#29](https://github.com/nnieun/rag_mini_pjt/issues/29) |
+| 테스트·오류 분석·품질 | 단위·MCP·통합(장애 주입) 테스트, 주간 평가, [오류 분석](docs/ERROR_ANALYSIS.md) | [#40](https://github.com/nnieun/rag_mini_pjt/issues/40), [#41](https://github.com/nnieun/rag_mini_pjt/issues/41) |
+| 개발·테스트 문서화 | 아키텍처, ADR 6건, 평가 가이드, 변경 이력 | [#42](https://github.com/nnieun/rag_mini_pjt/issues/42) |
+| 현업 업무 분석·과제 발굴 | 페르소나, As-Is/To-Be, KPI | [BUSINESS_ANALYSIS.md](docs/BUSINESS_ANALYSIS.md) |
+| 자연어 데이터 조회·요약·분석 | Text-to-SQL 에이전트, 대시보드, 30문항 EX 평가 | [#34](https://github.com/nnieun/rag_mini_pjt/issues/34)~[#37](https://github.com/nnieun/rag_mini_pjt/issues/37) |
+| 업무 특화 Agent·MCP Tool·Skill·Plugin | 준수 점검 에이전트, MCP 도구 6개, 스킬 2개, 명령 2개 | [#21](https://github.com/nnieun/rag_mini_pjt/issues/21), [#32](https://github.com/nnieun/rag_mini_pjt/issues/32) |
+| 데이터·지식체계 설계 | 적응형 계층 청킹, 조문 참조 그래프 | [#31](https://github.com/nnieun/rag_mini_pjt/issues/31), [#44](https://github.com/nnieun/rag_mini_pjt/issues/44) |
+| GenAI PoC·기능 검증 | 청킹·리랭커 비교, Wilson CI, Judge-사람 kappa | [#38](https://github.com/nnieun/rag_mini_pjt/issues/38), [#39](https://github.com/nnieun/rag_mini_pjt/issues/39) |
+
 ## 서비스 화면
 
 ### 근거 기반 법령 답변
@@ -30,6 +76,18 @@
 ![AI 기본법 범위 밖 질문 거절 화면](docs/assets/out-of-scope-after.png)
 
 AI 기본법에서 확인할 수 없는 질문에는 일반 지식으로 답을 만들지 않는다. 정해진 거절 문장만 반환하고 관련 없는 근거 조문도 노출하지 않는다.
+
+### 조문 관계
+
+![조문 참조 관계 그래프](docs/assets/reference-graph.png)
+
+같은 법 안에서 조문끼리 인용하는 관계를 장별로 그린다. 제36조를 고르면 제36조가 인용하는 조문(파랑)과 제36조를 인용하는 제43조(주황)가 강조되고 본문이 나온다. 관계는 실제 법령 XML에서 뽑았다.
+
+### 사용량 분석
+
+![사용량 분석 대시보드](docs/assets/usage-dashboard.png)
+
+질문을 읽기 전용 SQL로 바꿔 실행하고 요약, 차트, 생성 SQL, 결과 표를 보여 준다. 화면의 수치는 예시 응답이다.
 
 ## API·RAG 아키텍처
 
