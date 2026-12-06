@@ -31,7 +31,7 @@ AI 기본법(인공지능 발전과 신뢰 기반 조성 등에 관한 기본법
 8. [조문 관계 그래프](#8-조문-관계-그래프)
 9. [MCP 서버와 Claude Code 플러그인](#9-mcp-서버와-claude-code-플러그인)
 10. [Discord 연동](#10-discord-연동)
-11. [기록과 관측](#11-기록과-관측)
+11. [기록과 관측](#11-기록과-관측) · [과부하 보호](#과부하-보호)
 12. [품질은 어떻게 확인하나](#12-품질은-어떻게-확인하나)
 13. [API 한눈에 보기](#13-api-한눈에-보기)
 14. [프로젝트 폴더](#14-프로젝트-폴더)
@@ -433,6 +433,29 @@ uv run python -m bots.discord_bot
 
 이 테이블들이 그대로 사용량 분석(7절)의 재료가 된다. 도구 실패 상위 5개는 `scripts/tool_failure_report.py`로 뽑을 수 있고, 그 결과와 대응 방법은 [오류 분석 문서](docs/ERROR_ANALYSIS.md)에 정리했다.
 
+### 과부하 보호
+
+몇 명이 연달아 질문을 쏟아 내면 OpenAI 쪽 한도에 걸려서 모두가 한참 기다리다 실패하게 된다. 그래서 LLM을 쓰는 요청은 미리 막는다.
+
+- **사람마다 횟수 제한**: 같은 클라이언트(IP)는 60초에 10번까지. 넘으면 바로 429와 함께 "현재 사용량이 많습니다. 잠시 뒤에 다시 시도해 주세요."를 돌려주고, `Retry-After` 헤더로 몇 초 뒤에 다시 하면 되는지 알려 준다.
+- **전체 동시 실행 제한**: 서버 전체에서 동시에 LLM을 돌리는 요청은 4개까지. 다섯 번째 요청은 기다리게 하지 않고 같은 안내로 바로 돌려보낸다.
+- **OpenAI가 429를 줄 때**: 먼저 기다렸다가 재시도하고, 그래도 안 되면 502 오류 대신 위와 같은 안내(429)로 바꿔 준다. 준수 점검이 이 이유로 실패하면 `error_code`가 `rate_limited`로 남는다.
+
+적용 대상은 `/ask`, `/documents/summarize`, 준수 점검 시작, `/analytics/ask`, 그리고 MCP 도구 호출이다(MCP는 모든 클라이언트가 한 묶음으로 세어진다). 조회나 승인처럼 LLM을 안 쓰는 요청은 제한하지 않는다. 웹 화면에서는 빨간 오류 대신 "잠시만 기다려 주세요" 안내가 뜨고, Discord 봇도 같은 문장을 보여 준다.
+
+숫자는 `.env`에서 바꾼다.
+
+```dotenv
+RAG_RATE_LIMIT_ENABLED=true
+RAG_RATE_LIMIT_REQUESTS=10        # 클라이언트당 횟수
+RAG_RATE_LIMIT_WINDOW_SECONDS=60  # 몇 초 동안
+RAG_MAX_CONCURRENT_LLM=4          # 서버 전체 동시 실행
+RAG_BUSY_RETRY_AFTER_SECONDS=5    # 동시 실행이 꽉 찼을 때 안내할 대기 시간
+RAG_TRUST_FORWARDED_FOR=false     # 리버스 프록시 뒤라면 true
+```
+
+제한은 서버 프로세스 메모리에서 센다. 서버를 여러 대 띄우면 서버마다 따로 세므로, 그때는 Redis 같은 공유 저장소로 옮겨야 한다. Discord 봇은 서버 입장에서 한 클라이언트라 봇 사용자 전원이 한 묶음으로 세어진다.
+
 ---
 
 ## 12. 품질은 어떻게 확인하나
@@ -441,9 +464,9 @@ uv run python -m bots.discord_bot
 
 | 종류 | 규모 | 실행 |
 |---|---|---|
-| 백엔드 단위 테스트 | 232개 (LLM·Qdrant·DB는 모킹, 키 없이 실행) | `cd backend && uv run python -m unittest discover -s tests` |
+| 백엔드 단위 테스트 | 246개 (LLM·Qdrant·DB는 모킹, 키 없이 실행) | `cd backend && uv run python -m unittest discover -s tests` |
 | 통합 테스트 | 실제 Qdrant + PostgreSQL에 고정 벡터·스크립트 LLM으로 전체 흐름 확인, 장애 주입 포함 | `INTEGRATION=1 ... -s tests/integration` |
-| 프론트엔드 | vitest 15개 + 타입 검사 + 빌드 | `cd frontend && pnpm exec vitest run` |
+| 프론트엔드 | vitest 19개 + 타입 검사 + 빌드 | `cd frontend && pnpm exec vitest run` |
 | MCP | stdio 서브프로세스로 실제 MCP 왕복 | 단위 테스트에 포함 |
 
 통합 테스트의 장애 주입은 LLM이 429를 돌려줄 때(재시도, 끝내 실패), Qdrant가 죽었을 때, 외부 MCP 서버가 죽었을 때 서비스가 어떻게 버티는지 확인한다. 결과는 [오류 분석 3절](docs/ERROR_ANALYSIS.md)에 있다.
@@ -552,6 +575,8 @@ MCP 서버(stdio, HTTP `/mcp`, 토큰·호스트 제한), MCP 호출 기록, 외
 - Windows에서 PostgreSQL 비동기 연결이 실패하던 문제를 고쳤다. 서버는 `uv run python -m app`으로 띄운다. (#45)
 - PowerShell에서 안 되던 `analytics_ro` 생성 명령을 `psql -f` 방식으로 바꿨다. (#45)
 - 답변을 만드는 중에도 사이드바의 최근 질문을 눌러 바로 넘어갈 수 있게 했다. 하던 답변은 뒤에서 계속 만들어지고 끝나면 알림으로 뜬다. (#46)
+- 후속 질문을 한 뒤 이전 답변의 `[S1]`을 눌러도 근거 패널이 안 뜨던 문제를 고쳤다. 이제 이전 답변의 출처도 패널에 열린다. (#47)
+- 요청이 몰릴 때 "현재 사용량이 많습니다" 안내로 막는 과부하 보호를 넣었다. (#48)
 
 전체 목록은 [CHANGELOG](CHANGELOG.md)에 있다.
 

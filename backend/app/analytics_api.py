@@ -7,6 +7,9 @@ tool_calls and compliance_runs, run as the read-only analytics_ro role.
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request
+
+from common.rate_limit import BUSY_MESSAGE
+from rag.retry import is_rate_limit_error
 from pydantic import BaseModel, Field
 
 router = APIRouter(prefix="/analytics", tags=["analytics"])
@@ -37,5 +40,14 @@ async def ask_analytics(body: AnalyticsQuestion, request: Request) -> AnalyticsA
             status_code=503,
             detail="사용량 분석을 사용할 수 없습니다. ANALYTICS_DATABASE_URL과 LLM 설정을 확인하세요.",
         )
-    result = await service.ask(body.question.strip(), channel="api")
+    try:
+        result = await service.ask(body.question.strip(), channel="api")
+    except Exception as error:
+        if not is_rate_limit_error(error):
+            raise
+        limiter = getattr(request.app.state, "usage_limiter", None)
+        retry_after = str(getattr(limiter, "busy_retry_after", 30))
+        raise HTTPException(
+            status_code=429, detail=BUSY_MESSAGE, headers={"Retry-After": retry_after}
+        ) from error
     return AnalyticsAnswer(**result)

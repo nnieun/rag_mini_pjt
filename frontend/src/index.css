@@ -165,6 +165,8 @@ button { border: 0; cursor: pointer; }
 .error-state { padding: 18px; border: 1px solid #efcccc; border-radius: 8px; color: #7e3030; background: #fff7f7; }
 .error-state p { margin: 7px 0 12px; font-size: 12px; line-height: 1.6; }
 .error-state button { padding: 7px 11px; border-radius: 6px; color: #fff; background: #934242; font-size: 10px; }
+.error-state.busy-state { border-color: #f0dca8; color: #6b4e0a; background: #fffaf0; }
+.error-state.busy-state button { background: #9a6b00; }
 @keyframes spin { to { transform: rotate(360deg); } }
 .citation {
   display: inline-flex; align-items: center; gap: 4px; padding: 3px 7px; margin-left: 5px; transform: translateY(-1px);

@@ -14,6 +14,8 @@ import unittest
 import uuid
 from unittest.mock import patch
 
+from common.rate_limit import BUSY_MESSAGE
+
 from tests.integration.stack import (
     ENABLED,
     SKIP_REASON,
@@ -148,15 +150,16 @@ class StackTest(unittest.TestCase):
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(llm.calls, 2)
 
-    def test_llm_429_exhausted_returns_502_and_is_traced(self):
+    def test_llm_429_exhausted_returns_busy_429_and_is_traced(self):
         llm = ScriptedLLM(fail_with_429=10)
         with self.client(llm) as client:
             response = client.post("/ask", json={"question": f"{QUESTION} 한도 초과", "refresh": True})
-        self.assertEqual(response.status_code, 502)
-        self.assertIn("429", response.json()["detail"])
+        self.assertEqual(response.status_code, 429)
+        self.assertEqual(response.json()["detail"], BUSY_MESSAGE)
+        self.assertIn("Retry-After", response.headers)
         request_id = response.headers["X-Request-ID"]
         rows = wait_for_row("SELECT status FROM request_runs WHERE request_id = %s", request_id)
-        self.assertEqual(rows[0][0], "error")
+        self.assertEqual(rows[0][0], "rate_limited")
 
     def test_qdrant_down_returns_502(self):
         from qdrant_client import QdrantClient

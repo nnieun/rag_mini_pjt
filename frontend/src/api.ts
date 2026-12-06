@@ -33,6 +33,43 @@ export type ConversationHistoryItem = {
   source_articles: string[];
 };
 
+export const BUSY_MESSAGE = "현재 사용량이 많습니다. 잠시 뒤에 다시 시도해 주세요.";
+
+/** HTTP 오류. 429(사용량 많음)이면 busy=true, retryAfter는 서버가 알려 준 대기 초. */
+export class ApiError extends Error {
+  status: number;
+  retryAfter: number | null;
+
+  constructor(message: string, status: number, retryAfter: number | null = null) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+    this.retryAfter = retryAfter;
+  }
+
+  get busy() {
+    return this.status === 429;
+  }
+}
+
+export async function errorFromResponse(response: Response): Promise<ApiError> {
+  let message = response.status === 429 ? BUSY_MESSAGE : `요청에 실패했습니다. (${response.status})`;
+  try {
+    const payload = (await response.json()) as { detail?: unknown };
+    if (typeof payload.detail === "string" && payload.detail) message = payload.detail;
+  } catch {
+    // JSON이 아닌 오류 응답에는 기본 메시지를 사용합니다.
+  }
+  const retryAfter = Number.parseInt(response.headers.get("Retry-After") ?? "", 10);
+  return new ApiError(message, response.status, Number.isFinite(retryAfter) ? retryAfter : null);
+}
+
+/** 실패한 준수 점검의 error_code를 사람이 읽을 문장으로. */
+export function complianceFailureText(errorCode: string | null) {
+  if (errorCode === "rate_limited") return BUSY_MESSAGE;
+  return `점검이 실패했습니다 (${errorCode ?? "알 수 없음"}). 잠시 뒤 다시 시도해 주세요.`;
+}
+
 const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || "/api").replace(/\/$/, "");
 
 export function reportUrl(path: string) {
@@ -51,16 +88,7 @@ export async function askLaw(
     body: JSON.stringify({ question, refresh, history, thread_id: threadId }),
   });
 
-  if (!response.ok) {
-    let message = `요청에 실패했습니다. (${response.status})`;
-    try {
-      const payload = (await response.json()) as { detail?: string };
-      if (payload.detail) message = payload.detail;
-    } catch {
-      // JSON이 아닌 오류 응답에는 기본 메시지를 사용합니다.
-    }
-    throw new Error(message);
-  }
+  if (!response.ok) throw await errorFromResponse(response);
 
   return (await response.json()) as AskResponse;
 }
@@ -105,16 +133,7 @@ export type ComplianceRun = {
 };
 
 async function parseJson<T>(response: Response): Promise<T> {
-  if (!response.ok) {
-    let message = `요청에 실패했습니다. (${response.status})`;
-    try {
-      const payload = (await response.json()) as { detail?: unknown };
-      if (typeof payload.detail === "string") message = payload.detail;
-    } catch {
-      // JSON이 아닌 오류 응답에는 기본 메시지를 사용합니다.
-    }
-    throw new Error(message);
-  }
+  if (!response.ok) throw await errorFromResponse(response);
   return (await response.json()) as T;
 }
 

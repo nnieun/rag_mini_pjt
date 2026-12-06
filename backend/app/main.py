@@ -9,6 +9,7 @@ from contextlib import AsyncExitStack, asynccontextmanager
 
 from fastapi import Depends, FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -24,6 +25,7 @@ from app.analytics_api import router as analytics_router
 from app.compliance_api import router as compliance_router
 from app.law_api import router as law_router
 from common.answer_cache import PostgresAnswerCache
+from common.rate_limit import BUSY_MESSAGE, OverloadedError, UsageLimiter
 from common.notifier import notifier_from_env
 from common.database import create_checkpoint_pool, create_database_pool
 from common.telemetry import RequestTrace, get_current_trace, trace_scope
@@ -33,7 +35,7 @@ from mcp_server.http import build_http_server, mcp_route
 from rag.graph import LangGraphRAG, checkpoint_serde
 from rag.mcp_client import load_external_tools
 from rag.pipeline import RAGPipeline
-from rag.retry import retry_rate_limit
+from rag.retry import is_rate_limit_error, retry_rate_limit
 from rag.schemas import ConversationHistoryItem
 
 
@@ -156,6 +158,39 @@ async def open_compliance_store():
         else:
             return store
     return InMemoryComplianceRunStore()
+
+
+# LLM을 부르는 POST 경로. /mcp는 프로토콜 메시지가 많아 도구 단위로 따로 제한한다.
+LIMITED_PATHS = {
+    "/ask",
+    "/documents/summarize",
+    "/agents/compliance/runs",
+    "/agents/compliance/runs/upload",
+    "/analytics/ask",
+}
+
+
+def _client_key(request: Request) -> str:
+    # 프록시 뒤라면 RAG_TRUST_FORWARDED_FOR=true로 X-Forwarded-For 첫 주소를 쓴다.
+    if _env_flag("RAG_TRUST_FORWARDED_FOR", False):
+        forwarded = request.headers.get("x-forwarded-for", "").split(",")[0].strip()
+        if forwarded:
+            return forwarded
+    return request.client.host if request.client else "unknown"
+
+
+def busy_response(retry_after: int) -> JSONResponse:
+    return JSONResponse(
+        {"detail": BUSY_MESSAGE, "code": "busy", "retry_after": retry_after},
+        status_code=429,
+        headers={"Retry-After": str(retry_after)},
+    )
+
+
+def busy_exception(retry_after: int) -> HTTPException:
+    return HTTPException(
+        status_code=429, detail=BUSY_MESSAGE, headers={"Retry-After": str(retry_after)}
+    )
 
 
 def get_pipeline(request: Request) -> RAGPipeline:
@@ -281,10 +316,13 @@ def create_app(
         ),
         lifespan=lifespan,
     )
+    limiter = UsageLimiter.from_env()
+    application.state.usage_limiter = limiter
     if _env_flag("RAG_MCP_HTTP_ENABLED", True):
         mcp_server = build_http_server(
             application.state,
             trace_sink=lambda trace: _schedule_trace_write(application, trace),
+            limiter=limiter,
         )
         application.router.routes.append(mcp_route(mcp_server))
     application.include_router(compliance_router)
@@ -293,6 +331,22 @@ def create_app(
     report_dir = Path(__file__).resolve().parents[1] / "generated_reports"
     report_dir.mkdir(parents=True, exist_ok=True)
     application.mount("/reports", StaticFiles(directory=report_dir), name="reports")
+
+    @application.middleware("http")
+    async def usage_limit_middleware(request: Request, call_next):
+        """LLM을 쓰는 요청은 클라이언트별 횟수와 전체 동시 실행 수를 제한한다."""
+        if request.method != "POST" or request.url.path not in LIMITED_PATHS:
+            return await call_next(request)
+        try:
+            async with request.app.state.usage_limiter.slot(_client_key(request)):
+                return await call_next(request)
+        except OverloadedError as error:
+            trace = get_current_trace()
+            if trace is not None:
+                trace.status = "rate_limited"
+                trace.errors.append(f"Overloaded:{error.reason}")
+            return busy_response(error.retry_after)
+
     allowed_origins = [
         origin.strip()
         for origin in os.getenv(
@@ -308,7 +362,7 @@ def create_app(
         allow_credentials=False,
         allow_methods=["GET", "POST", "OPTIONS"],
         allow_headers=["Content-Type", "X-Request-ID"],
-        expose_headers=["X-Request-ID"],
+        expose_headers=["X-Request-ID", "Retry-After"],
     )
 
     @application.middleware("http")
@@ -377,8 +431,12 @@ def create_app(
             trace.errors.append(type(error).__name__)
             raise HTTPException(status_code=422, detail=str(error)) from error
         except Exception as error:
-            trace.status = "error"
             trace.errors.append(type(error).__name__)
+            if is_rate_limit_error(error):
+                # 재시도 후에도 LLM 쪽이 429면 사용자에게도 같은 안내를 준다.
+                trace.status = "rate_limited"
+                raise busy_exception(limiter.busy_retry_after) from error
+            trace.status = "error"
             raise HTTPException(
                 status_code=502,
                 detail=f"RAG 처리 중 오류가 발생했습니다: {error}",
@@ -442,6 +500,10 @@ def create_app(
             )
         except ValueError as error:
             raise HTTPException(status_code=422, detail=str(error)) from error
+        except Exception as error:
+            if is_rate_limit_error(error):
+                raise busy_exception(limiter.busy_retry_after) from error
+            raise
         finally:
             await file.close()
         usage = getattr(response, "usage_metadata", None) or {}

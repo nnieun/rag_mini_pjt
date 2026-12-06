@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import {
   complianceEventsUrl,
+  complianceFailureText,
   decideComplianceRun,
   getComplianceRun,
   reportUrl,
@@ -126,7 +127,7 @@ export default function CompliancePanel() {
             ))}
             {running && steps.length === 0 && <li className="step-active"><strong>시작하는 중</strong></li>}
           </ol>
-          {run.status === "failed" && <p className="compliance-error">점검이 실패했습니다 ({run.error_code ?? "알 수 없음"}). 잠시 뒤 다시 시도해 주세요.</p>}
+          {run.status === "failed" && <p className="compliance-error">{complianceFailureText(run.error_code)}</p>}
         </section>
       )}
 

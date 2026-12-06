@@ -25,6 +25,7 @@ from pydantic import BaseModel, Field
 from sqlglot import exp
 
 from common.telemetry import tool_call_scope
+from rag.retry import is_rate_limit_error
 
 
 logger = logging.getLogger(__name__)
@@ -339,6 +340,8 @@ class SqlAgent:
             try:
                 plan = await self.plan(question, failures)
             except Exception as error:  # 모델 출력이 스키마에 안 맞는 경우
+                if is_rate_limit_error(error):
+                    raise  # 재생성해도 소용없다. API가 429로 돌려준다.
                 logger.warning("SQL plan failed: %s", error)
                 answer.errors.append(f"계획 생성 실패: {type(error).__name__}")
                 failures.append(("", f"구조화 출력 실패: {type(error).__name__}"))

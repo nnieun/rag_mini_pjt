@@ -19,8 +19,16 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from common.telemetry import RequestTrace, trace_scope
+from rag.retry import is_rate_limit_error
 
 logger = logging.getLogger(__name__)
+
+# LLM 사용량 한도로 실패한 실행. 화면·봇은 이 코드를 보고 "잠시 뒤 다시" 안내를 띄운다.
+RATE_LIMITED = "rate_limited"
+
+
+def error_code(error: Exception) -> str:
+    return RATE_LIMITED if is_rate_limit_error(error) else type(error).__name__
 
 TERMINAL = {"completed", "rejected", "failed"}
 STOP_STATUSES = TERMINAL | {"awaiting_approval"}
@@ -298,7 +306,7 @@ class ComplianceService:
             status = self._apply_result(run, result)
         except Exception as error:
             logger.exception("컴플라이언스 실행 실패 run_id=%s", run.id)
-            await self._set_status(run, "failed", error_code=type(error).__name__)
+            await self._set_status(run, "failed", error_code=error_code(error))
             return
         await self._finish(run, status)
 
@@ -329,7 +337,7 @@ class ComplianceService:
             ))
             status = self._apply_result(run, result)
         except Exception as error:
-            await self._set_status(run, "failed", error_code=type(error).__name__)
+            await self._set_status(run, "failed", error_code=error_code(error))
             raise
         await self._finish(run, status)
         return run

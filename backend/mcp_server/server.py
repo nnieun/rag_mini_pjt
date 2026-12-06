@@ -16,7 +16,9 @@ from typing import Annotated, Any, Literal
 from mcp.server.fastmcp import FastMCP
 from pydantic import Field
 
+from common.rate_limit import OverloadedError, UsageLimiter
 from common.telemetry import RequestTrace, tool_call_scope, trace_scope
+from rag.retry import is_rate_limit_error
 from rag.tools import allowed_tools, exact_article_results, execute_tool
 
 SERVER_INSTRUCTIONS = (
@@ -213,6 +215,7 @@ def build_server(
     public_base_url: str | None = None,
     compliance_wait_seconds: float = 240.0,
     analytics_factory: Callable[[], Any] | None = None,
+    limiter: UsageLimiter | None = None,
     **settings: Any,
 ) -> FastMCP:
     """Build the MCP server.
@@ -223,6 +226,9 @@ def build_server(
     `create_compliance_report`; by default a service with an in-memory run store.
     `analytics_factory()` returns the `AnalyticsService` behind `query_usage` (or None
     while it is unavailable); without a factory the tool is not registered.
+    `limiter` caps MCP tool calls (rate and concurrency, all MCP clients share the key
+    "mcp"); a rejected call, or an LLM that still answers 429 after retries, fails with
+    the same "현재 사용량이 많습니다" message as the HTTP API.
     `trace_sink(trace)` receives every finished tool-call trace (for example to save it
     in PostgreSQL); it may be sync or async and must not raise.
     Extra keyword arguments go to `FastMCP` (for example the HTTP transport settings).
@@ -249,8 +255,24 @@ def build_server(
                     answerer_box["value"] = answerer_factory(await pipeline.get())
         return answerer_box["value"]
 
+    @asynccontextmanager
+    async def guarded() -> AsyncIterator[None]:
+        try:
+            if limiter is None:
+                yield
+            else:
+                async with limiter.slot("mcp"):
+                    yield
+        except OverloadedError:
+            raise
+        except Exception as error:
+            if is_rate_limit_error(error):
+                retry_after = limiter.busy_retry_after if limiter is not None else 30
+                raise OverloadedError(retry_after, "upstream") from error
+            raise
+
     async def run_traced(name: str, arguments: dict) -> Any:
-        async with mcp_trace(name, trace_sink):
+        async with mcp_trace(name, trace_sink), guarded():
             return await execute_tool(await pipeline.get(), name, arguments, channel="mcp")
 
     allowed = allowed_tools()
@@ -305,7 +327,7 @@ def build_server(
             question: Annotated[str, Field(min_length=2, max_length=1000, description="AI 기본법에 대한 질문")],
         ) -> dict[str, Any]:
             """AI 기본법 RAG 에이전트에게 질문하고, 근거 조문이 붙은 답변을 받는다."""
-            async with mcp_trace("AskLaw", trace_sink):
+            async with mcp_trace("AskLaw", trace_sink), guarded():
                 async with tool_call_scope("AskLaw", channel="mcp", arguments={"question": question}):
                     result = await (await get_answerer()).answer(question)
             return format_answer(result)
@@ -367,7 +389,7 @@ def build_server(
         ) -> dict[str, Any]:
             """AI 서비스 설명으로 AI 기본법 준수 점검 에이전트를 실행하고 판정과 PDF 보고서 링크를 받는다.
             고영향 인공지능이거나 신뢰도가 낮으면 사람 승인 전까지 PDF가 만들어지지 않고 awaiting_approval을 돌려준다."""
-            async with mcp_trace("CreateComplianceReport", trace_sink):
+            async with mcp_trace("CreateComplianceReport", trace_sink), guarded():
                 async with tool_call_scope("CreateComplianceReport", channel="mcp", arguments={"service_description": service_description}):
                     service = await get_compliance()
                     run = await service.create_run(service_description, source_type="mcp")
@@ -385,7 +407,7 @@ def build_server(
             """이 법령 QA 서비스의 사용량·오류·토큰·컴플라이언스 실행 기록을 자연어로 조회한다.
             질문은 읽기 전용 SELECT 하나로 바뀌어 실행되고, SQL과 결과 행, 요약을 돌려준다.
             예: '최근 7일 도구별 실패율', '어제 MCP로 들어온 요청 수'."""
-            async with mcp_trace("QueryUsage", trace_sink):
+            async with mcp_trace("QueryUsage", trace_sink), guarded():
                 service = analytics_factory()
                 if service is None:
                     return {
