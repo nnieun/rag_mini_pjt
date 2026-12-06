@@ -149,6 +149,19 @@ def grade_answer(answer: str, source_count: int) -> bool:
 
 
 PDF_TERMS = ("pdf", "피디에프")
+
+def conversation_text(history: list[dict[str, Any]], answer_chars: int = 1500) -> str:
+    """이전 턴을 답변 생성 프롬프트에 넣을 짧은 글로 만든다."""
+    blocks = []
+    for index, item in enumerate(history, start=1):
+        sources = ", ".join(item.get("source_articles") or []) or "없음"
+        blocks.append(
+            f"[{index}] 질문: {item.get('question', '')}\n"
+            f"답변: {str(item.get('answer', ''))[:answer_chars]}\n"
+            f"인용한 조문: {sources}"
+        )
+    return "\n\n".join(blocks)
+
 TOOL_ROUTING_PROMPT = (
     "AI 기본법 질문에 필요한 도구 하나를 선택하세요. "
     "특정 조문 번호가 있으면 GetArticle을 사용하세요. "
@@ -237,7 +250,10 @@ def build_rag_graph(
                             "system",
                             "후속 질문을 법령 검색기가 이전 대화 없이도 이해할 수 있는 "
                             "완전한 한국어 검색 질의로 바꾸세요. 이전 답변에서 더 있는지 "
-                            "묻는 경우 누락된 관련 조문·적용 범위·의무를 확인하도록 쓰세요. "
+                            "묻는 경우에만 누락된 관련 조문·적용 범위·의무를 확인하도록 쓰세요. "
+                            "이전 답변 자체를 두고 묻는 질문(중복인지, 왜 그런지, 맞는지, "
+                            "무엇이 다른지)이면 새 조문을 찾지 말고 이전 질문의 주제와 "
+                            "이전 출처 조문을 다시 확인하는 질의로 쓰세요. "
                             "답변하지 말고 검색 질의만 구조화해서 반환하세요.",
                         ),
                         (
@@ -384,12 +400,17 @@ def build_rag_graph(
         }
 
     async def generate(state: RAGGraphState) -> dict[str, Any]:
+        history = (state.get("history") or state.get("turns") or [])[-MAX_REMEMBERED_TURNS:]
+        # 후속 질문이면 검색 질의만 주지 말고 사용자가 실제로 쓴 질문과 이전 대화를 같이 준다.
+        # 그래야 "중복으로 준거야?"에 조문 목록이 아니라 "네/아니요"부터 답한다.
+        follow_up = {"user_question": state["question"], "conversation": conversation_text(history)} if history else {}
         result = await pipeline.answer(
             state.get("rewritten_question") or state["question"],
             use_reranking=bool(state.get("use_reranking")),
             bypass_cache=bool(state.get("bypass_cache")),
             retrieved_results=state.get("documents"),
             cache_question=state.get("cache_question") or state["question"],
+            **follow_up,
         )
         result.resolved_question = state.get("standalone_question") or state["question"]
         return {"answer_result": result}

@@ -222,7 +222,7 @@ def create_app(
                 collection_name=pipeline.retriever.collection_name,
                 pipeline_version=os.getenv(
                     "RAG_CACHE_VERSION",
-                    "conditional-rerank-v10",
+                    "conditional-rerank-v11",
                 ),
                 ttl_days=int(os.getenv("RAG_CACHE_TTL_DAYS", "30")),
             )
@@ -245,7 +245,7 @@ def create_app(
         if _env_flag("RAG_TRACE_STORE_ENABLED", True):
             trace_store = PostgresTraceStore(
                 create_database_pool(),
-                pipeline_version=os.getenv("RAG_CACHE_VERSION", "conditional-rerank-v10"),
+                pipeline_version=os.getenv("RAG_CACHE_VERSION", "conditional-rerank-v11"),
             )
             try:
                 await trace_store.open()

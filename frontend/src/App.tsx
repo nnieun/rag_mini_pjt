@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import { ApiError, askLaw, reportUrl } from "./api";
+import { renderInline, stripHeading } from "./markdown";
 import CompliancePanel from "./compliance/CompliancePanel";
 import UsageDashboard from "./analytics/UsageDashboard";
 import ReferenceGraphPanel from "./references/ReferenceGraphPanel";
@@ -26,12 +27,12 @@ function Citation({ sourceId, active, onClick }: { sourceId: string; active: boo
 }
 
 function AnswerBody({ text, selected, onCitation }: { text: string; selected: string; onCitation: (id: string, claim: string) => void }) {
-  return <>{text.split(/\n+/).filter(Boolean).map((paragraph, index) => <p key={`${index}-${paragraph.slice(0, 12)}`}>{paragraph.split(/(\[S\d+\]|\/reports\/[^\s]+)/g).map((part, partIndex) => {
+  return <>{text.split(/\n+/).map(stripHeading).filter(Boolean).map((paragraph, index) => <p key={`${index}-${paragraph.slice(0, 12)}`}>{paragraph.split(/(\[S\d+\]|\/reports\/[^\s]+)/g).map((part, partIndex) => {
     const match = part.match(/^\[(S\d+)\]$/);
     const claim = paragraph.replace(/\[S\d+\]/g, "").trim();
     if (match) return <Citation key={`${part}-${partIndex}`} sourceId={match[1]} active={selected === match[1]} onClick={() => onCitation(match[1], claim)} />;
     if (part.startsWith("/reports/")) return <a key={partIndex} href={reportUrl(part)} target="_blank" rel="noreferrer">PDF 다운로드</a>;
-    return <span key={partIndex}>{part}</span>;
+    return <span key={partIndex}>{renderInline(part)}</span>;
   })}</p>)}</>;
 }
 

@@ -35,7 +35,7 @@ class TraceStoreSink:
 
             store = PostgresTraceStore(
                 create_database_pool(),
-                pipeline_version=os.getenv("RAG_CACHE_VERSION", "conditional-rerank-v10"),
+                pipeline_version=os.getenv("RAG_CACHE_VERSION", "conditional-rerank-v11"),
             )
             try:
                 await store.open()
