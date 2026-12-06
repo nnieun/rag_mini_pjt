@@ -1,4 +1,3 @@
-import asyncio
 import gc
 import json
 import time
@@ -12,6 +11,7 @@ from common.qdrant import get_qdrant_client
 from rag.reranker import QwenReranker
 from rag.retriever import HybridRetriever
 from rag.retry import retry_rate_limit
+from common.event_loop import run_async  # noqa: E402
 
 
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
@@ -152,4 +152,4 @@ async def main():
 
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    run_async(main())

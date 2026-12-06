@@ -14,7 +14,6 @@ Metrics
 """
 
 import argparse
-import asyncio
 import csv
 import json
 import os
@@ -34,6 +33,7 @@ from agents.sql_agent import (  # noqa: E402
     create_analytics_pool,
     validate_sql,
 )
+from common.event_loop import run_async  # noqa: E402
 
 EVAL_DIR = Path(__file__).resolve().parent
 DEFAULT_SET = EVAL_DIR / "sql_set.jsonl"
@@ -217,4 +217,4 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 
 if __name__ == "__main__":
-    asyncio.run(main_async(parse_args()))
+    run_async(main_async(parse_args()))

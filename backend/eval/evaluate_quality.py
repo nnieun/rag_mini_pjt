@@ -1,5 +1,4 @@
 import argparse
-import asyncio
 import csv
 import json
 import re
@@ -17,6 +16,7 @@ from common.ai_model import get_llm_model
 from eval.stats import proportion
 from rag.pipeline import RAGPipeline, is_abstention
 from rag.retry import retry_rate_limit
+from common.event_loop import run_async  # noqa: E402
 
 
 DEFAULT_GOLDEN_SET = ROOT / "eval" / "golden_set_v2.jsonl"
@@ -369,4 +369,4 @@ async def main() -> None:
 
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    run_async(main())

@@ -11,7 +11,6 @@ so the output shows what Claude receives in those steps.
 """
 
 import argparse
-import asyncio
 import json
 import os
 import sys
@@ -22,6 +21,7 @@ from pathlib import Path
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 from mcp.client.streamable_http import streamable_http_client
+from common.event_loop import run_async  # noqa: E402
 
 BACKEND = Path(__file__).resolve().parents[1]
 
@@ -97,7 +97,7 @@ def main() -> None:
     parser.add_argument("--url", default=os.getenv("AI_BASIC_ACT_MCP_URL", "http://localhost:8000/mcp"))
     parser.add_argument("--token", default=os.getenv("AI_BASIC_ACT_MCP_TOKEN", ""))
     parser.add_argument("--stdio", action="store_true", help="python -m mcp_server를 직접 띄운다")
-    asyncio.run(run(parser.parse_args()))
+    run_async(run(parser.parse_args()))
 
 
 if __name__ == "__main__":

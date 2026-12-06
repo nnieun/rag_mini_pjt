@@ -1,5 +1,4 @@
 import argparse
-import asyncio
 from pathlib import Path
 import sys
 
@@ -13,6 +12,7 @@ from rag.chunker import AdaptiveLawChunker
 from rag.loader import LawXMLLoader
 from rag.references import attach_references, reference_rows
 from rag.vectorstore import QdrantLawStore
+from common.event_loop import run_async  # noqa: E402
 
 REFERENCES_SQL = BACKEND_ROOT / "docker" / "postgres-init" / "006_article_references.sql"
 
@@ -90,4 +90,4 @@ async def main() -> None:
 
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    run_async(main())

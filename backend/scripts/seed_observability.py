@@ -15,7 +15,6 @@ Usage:
 """
 
 import argparse
-import asyncio
 import hashlib
 import json
 import random
@@ -29,6 +28,7 @@ from typing import Any
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
 if str(BACKEND_ROOT) not in sys.path:
     sys.path.insert(0, str(BACKEND_ROOT))
+from common.event_loop import run_async  # noqa: E402
 
 SEED_MARKER = "seed-observability"
 SEED_THREAD_PREFIX = "seed-"
@@ -318,7 +318,7 @@ def main(argv: list[str] | None = None) -> None:
         from common.config import DATABASE_URL
 
         database_url = DATABASE_URL
-    result = asyncio.run(
+    result = run_async(
         seed(
             database_url,
             days=args.days,

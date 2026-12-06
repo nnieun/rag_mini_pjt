@@ -8,7 +8,6 @@ Fails (exit 1) when Recall@5 falls more than `--tolerance` below `--baseline`
 """
 
 import argparse
-import asyncio
 import csv
 import json
 import sys
@@ -16,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from common.event_loop import run_async  # noqa: E402
 
 BASELINE_RECALL_AT_5 = 0.8929
 TOLERANCE = 0.02
@@ -99,7 +99,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--summary", type=Path, default=None, help="요약 JSON 저장 경로")
     args = parser.parse_args(argv)
 
-    rows = asyncio.run(run(load_items()))
+    rows = run_async(run(load_items()))
     summary = aggregate(rows)
     passed, message = check(summary, args.baseline, args.tolerance)
     summary.update({"baseline": args.baseline, "tolerance": args.tolerance, "passed": passed})

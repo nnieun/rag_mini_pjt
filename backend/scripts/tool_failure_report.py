@@ -8,7 +8,6 @@ Default: a fixed query, validated by `validate_sql` and run as analytics_ro.
 """
 
 import argparse
-import asyncio
 import os
 import sys
 from pathlib import Path
@@ -19,6 +18,7 @@ if str(BACKEND_ROOT) not in sys.path:
     sys.path.insert(0, str(BACKEND_ROOT))
 
 from agents.sql_agent import validate_sql  # noqa: E402
+from common.event_loop import run_async  # noqa: E402
 
 TOP_FAILURES_SQL = """
 SELECT tool_name,
@@ -95,4 +95,4 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 
 if __name__ == "__main__":
-    asyncio.run(main_async(parse_args()))
+    run_async(main_async(parse_args()))

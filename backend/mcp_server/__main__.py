@@ -10,6 +10,7 @@ import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
+from common.event_loop import use_selector_policy_on_windows
 from common.telemetry import RequestTrace
 from common.trace_store import PostgresTraceStore, save_trace_safely
 from mcp_server.server import build_server
@@ -52,6 +53,8 @@ class TraceStoreSink:
 
 
 def main() -> None:
+    # Windows에서 호출 기록(PostgreSQL)을 저장하려면 SelectorEventLoop가 필요하다.
+    use_selector_policy_on_windows()
     sink = TraceStoreSink()
     build_server(trace_sink=sink, lifespan=sink.lifespan).run("stdio")
 

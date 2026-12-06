@@ -8,7 +8,6 @@
 """
 
 import argparse
-import asyncio
 import json
 import sys
 from pathlib import Path
@@ -23,6 +22,7 @@ from eval.score_compliance import (  # noqa: E402
     markdown_report,
     score_predictions,
 )
+from common.event_loop import run_async  # noqa: E402
 
 
 async def predict(cases: list[dict], rule_baseline: bool) -> dict[str, dict]:
@@ -54,7 +54,7 @@ def main() -> None:
     parser.add_argument("--rule-baseline", action="store_true")
     args = parser.parse_args()
     cases = load_cases(args.cases)
-    predictions = asyncio.run(predict(cases, args.rule_baseline))
+    predictions = run_async(predict(cases, args.rule_baseline))
     Path(args.out).parent.mkdir(parents=True, exist_ok=True)
     with open(args.out, "w", encoding="utf-8") as file:
         for case_id, assessment in predictions.items():

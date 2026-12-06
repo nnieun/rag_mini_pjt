@@ -12,7 +12,6 @@ the top-1 article (at most 5 added), so it shows what a GetRelatedArticles call 
 """
 
 import argparse
-import asyncio
 import json
 import sys
 from pathlib import Path
@@ -22,6 +21,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from rag.chunker import AdaptiveLawChunker  # noqa: E402
 from rag.loader import LawXMLLoader  # noqa: E402
 from rag.references import ReferenceGraph  # noqa: E402
+from common.event_loop import run_async  # noqa: E402
 
 GOLDEN = Path(__file__).resolve().parent / "golden_set_v2.jsonl"
 XML = Path(__file__).resolve().parents[1] / "data" / "ai_basic_law" / "ai_basic_law.xml"
@@ -100,7 +100,7 @@ def main() -> None:
         linked = sum(bool(row["linked_pairs"]) for row in rows)
         print(f"\n복수 근거 {len(rows)}문항 중 {linked}문항이 인용 1단계로 연결됨")
         return
-    rows = asyncio.run(search_recall(cases))
+    rows = run_async(search_recall(cases))
     print("| 문항 | 정답 | 검색 top-5 | 확장으로 추가 | Recall@5 | 확장 Recall |\n|---|---|---|---|---|---|")
     for row in rows:
         print(
