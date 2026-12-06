@@ -150,3 +150,25 @@ export async function decideComplianceRun(runId: string, approved: boolean, revi
 export function complianceEventsUrl(runId: string) {
   return `${API_BASE_URL}/agents/compliance/runs/${runId}/events`;
 }
+
+export type AnalyticsAnswer = {
+  question: string;
+  ok: boolean;
+  sql: string;
+  explanation: string;
+  summary: string;
+  chart_hint: "table" | "number" | "bar" | "line" | "pie";
+  columns: string[];
+  rows: unknown[][];
+  attempts: number;
+  errors: string[];
+};
+
+export async function askAnalytics(question: string): Promise<AnalyticsAnswer> {
+  const response = await fetch(`${API_BASE_URL}/analytics/ask`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ question }),
+  });
+  return parseJson<AnalyticsAnswer>(response);
+}
