@@ -52,6 +52,8 @@ class FollowUpPromptTest(unittest.TestCase):
         self.assertIn("사용자의 후속 질문: 중복으로 준거야?", human)
         self.assertIn("제31조는 투명성 확보 의무입니다", human)
         self.assertTrue(result.answer.startswith("아니요"))
+        self.assertIn("첫 문장은 '중복으로 준거야?'에 대한 직접 답", human)
+        self.assertEqual([source.source_id for source in result.sources], ["S1"])
 
     def test_first_question_prompt_is_unchanged(self):
         llm = RecordingLLM()

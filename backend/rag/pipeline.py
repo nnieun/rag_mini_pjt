@@ -284,7 +284,9 @@ class RAGPipeline:
                 (
                     f"이전 대화:\n{conversation}\n\n"
                     f"사용자의 후속 질문: {user_question}\n"
-                    f"(검색에 쓴 질의: {question})\n\n법령 근거:\n{context}"
+                    f"(검색에 쓴 질의: {question})\n\n법령 근거:\n{context}\n\n"
+                    f"다시 한 번: 첫 문장은 '{user_question}'에 대한 직접 답이어야 합니다. "
+                    "이전 답변의 형식(조문 목록, 개수 안내)을 따라 하지 마세요."
                 )
                 if follow_up
                 else f"질문: {question}\n\n법령 근거:\n{context}",
@@ -310,6 +312,11 @@ class RAGPipeline:
                 related_ids = extract_cited_source_ids(answer)
             if related_ids:
                 sources = filter_unique_sources(sources, related_ids)
+        elif follow_up:
+            # 후속 질문은 검색 후보가 넓을 수 있어, 답변에서 실제로 인용한 근거만 남긴다.
+            cited = set(extract_cited_source_ids(answer))
+            if cited:
+                sources = [source for source in sources if source.source_id in cited]
 
         answer_sources = [] if is_pure_abstention(answer) else sources
         total_relevant = len(answer_sources)

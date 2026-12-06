@@ -104,6 +104,8 @@ export default function App() {
   const [previousTurns, setPreviousTurns] = useState<ConversationTurn[]>([]);
   const [resultCache, setResultCache] = useState<Record<string, AskResponse>>({});
   const [recentQuestions, setRecentQuestions] = useState<string[]>([]);
+  // 최근 질문(대화의 첫 질문)별로 끝난 턴 전체를 기억한다. 다른 대화에 갔다 와도 후속 질문이 남는다.
+  const [conversations, setConversations] = useState<Record<string, ConversationTurn[]>>({});
   const [selectedCitation, setSelectedCitation] = useState("");
   const [selectedClaim, setSelectedClaim] = useState("");
   const [articleOpen, setArticleOpen] = useState("");
@@ -140,7 +142,12 @@ export default function App() {
     const requestViewVersion = viewVersion.current;
     const completedPreviousTurns = followUp && result && !refresh
       ? [...previousTurns, { question: submittedQuestion, result }]
-      : previousTurns;
+      : followUp ? previousTurns : [];
+    const root = followUp || refresh ? conversationRoot || normalized : normalized;
+    const saveConversation = (answer: AskResponse) => setConversations((current) => ({
+      ...current,
+      [root]: [...completedPreviousTurns, { question: normalized, result: answer }],
+    }));
     const history = followUp
       ? completedPreviousTurns.slice(-3).map((turn) => ({
           question: turn.question,
@@ -164,6 +171,7 @@ export default function App() {
     setEvidenceTurn(null);
     setScreen("answer"); setSubmittedQuestion(normalized); setQuestion(""); setError(""); setErrorBusy(null); setEvidenceOpen(true); setShowAllSources(false); setMobileNavOpen(false); setSelectedClaim("");
     if (cachedResult) {
+      saveConversation(cachedResult);
       setLoading(false);
       setResult(cachedResult);
       setSelectedCitation(cachedResult.sources[0]?.source_id ?? "");
@@ -185,6 +193,7 @@ export default function App() {
         conversationRoot || normalized,
       );
       setResultCache((current) => ({ ...current, [cacheKey]: response }));
+      saveConversation(response);
       if (viewVersion.current !== requestViewVersion) {
         setCompletionNotification({
           question: normalized,
@@ -210,6 +219,18 @@ export default function App() {
 
   const openRecentQuestion = (item: string) => {
     const pendingVersion = pendingRequests.current.get(item);
+    const saved = conversations[item];
+    if (pendingVersion === undefined && saved?.length) {
+      // 저장된 대화를 후속 질문까지 그대로 다시 연다.
+      if (conversationRoot === item && !loading && result === saved[saved.length - 1].result) return;
+      viewVersion.current = ++versionCounter.current;
+      const last = saved[saved.length - 1];
+      setEvidenceTurn(null); setScreen("answer"); setConversationRoot(item);
+      setPreviousTurns(saved.slice(0, -1)); setSubmittedQuestion(last.question); setResult(last.result);
+      setSelectedCitation(last.result.sources[0]?.source_id ?? ""); setEvidenceOpen(last.result.sources.length > 0);
+      setError(""); setErrorBusy(null); setSelectedClaim(""); setShowAllSources(false); setMobileNavOpen(false); setLoading(false);
+      return;
+    }
     if (pendingVersion === undefined) {
       void runQuestion(item, false, false, true);
       return;
@@ -266,6 +287,11 @@ export default function App() {
   };
   const deleteRecentQuestion = (item: string) => {
     setRecentQuestions((current) => current.filter((question) => question !== item));
+    setConversations((current) => {
+      const next = { ...current };
+      delete next[item];
+      return next;
+    });
     setResultCache((current) => {
       const next = { ...current };
       delete next[item];
@@ -275,6 +301,7 @@ export default function App() {
   };
   const clearRecentQuestions = () => {
     setRecentQuestions([]);
+    setConversations({});
     setResultCache({});
     startNewQuestion();
   };
@@ -322,7 +349,7 @@ export default function App() {
             {error && <div className={`error-state ${errorBusy ? "busy-state" : ""}`}><strong>{errorBusy ? "잠시만 기다려 주세요" : "연결 오류"}</strong><p>{error}{errorBusy?.retryAfter ? ` (약 ${errorBusy.retryAfter}초 뒤)` : ""}</p><button onClick={() => void runQuestion(submittedQuestion, false, previousTurns.length > 0)}>다시 시도</button></div>}
             {result && <><h2>근거 기반 답변</h2><AnswerBody text={result.answer} selected={evidenceTurn === null ? selectedCitation : ""} onCitation={(sourceId, claim) => selectCitation(sourceId, claim)} /><div className="answer-note"><strong>안내</strong><p>검색된 AI 기본법 원문 기반 답변이며 법률 자문을 대신하지 않습니다.</p></div></>}
           </div>{result && <div className="answer-footer"><div><button onClick={() => void copyAnswer()}><Icon name={copied ? "check" : "copy"} size={16} />{copied ? "복사됨" : "답변 복사"}</button><button onClick={() => void runQuestion(submittedQuestion, true, previousTurns.length > 0)}><Icon name="search" size={15} />다시 검색</button></div><span>{result.method}{result.cache_hit ? " · PostgreSQL Cache" : ""}</span></div>}</article>
-          {result && <div className="process-panel"><button className="process-trigger" onClick={() => setProcessOpen(!processOpen)}><span><Icon name="check" size={16} />검색 과정 보기</span><span className="process-summary">검색 조문 {result.retrieved_articles.length}개 · {result.sources.length > 0 ? `근거 ${result.sources.length}개` : "답변 근거 없음"} · {result.cache_hit ? `기존 검색 ${(result.processing_ms / 1000).toFixed(1)}초 · 캐시 조회 ${(result.elapsed_ms / 1000).toFixed(1)}초` : `${(result.elapsed_ms / 1000).toFixed(1)}초`}</span><Icon name="chevron" size={16} /></button>{processOpen && <div className="process-detail"><div><span>1</span><p><b>Hybrid 검색</b><small>Dense와 BM25 결과를 RRF로 결합</small></p></div>{result.method.includes("Reranking") && <div><span>2</span><p><b>정의형 조건부 리랭킹</b><small>정의 질문의 후보 조문을 Qwen으로 재정렬</small></p></div>}<div><span>{result.method.includes("Reranking") ? 3 : 2}</span><p><b>부모 조문 확장</b><small>검색 청크를 전체 조문 근거로 연결</small></p></div><div><span>{result.method.includes("Reranking") ? 4 : 3}</span><p><b>근거 기반 답변</b><small>근거에 없는 내용은 추측하지 않음</small></p></div></div>}</div>}
+          {result && <div className="process-panel"><button className="process-trigger" onClick={() => setProcessOpen(!processOpen)}><span><Icon name="check" size={16} />검색 과정 보기</span><span className="process-summary">검색 조문 {result.retrieved_articles.length}개 · {result.sources.length > 0 ? `근거 ${result.sources.length}개` : "답변 근거 없음"} · {result.cache_hit ? `기존 검색 ${(result.processing_ms / 1000).toFixed(1)}초 · 캐시 조회 ${(result.elapsed_ms / 1000).toFixed(1)}초` : `${(result.elapsed_ms / 1000).toFixed(1)}초`}</span><Icon name="chevron" size={16} /></button>{processOpen && <div className="process-detail">{previousTurns.length > 0 && result.resolved_question && result.resolved_question !== submittedQuestion && <div><span>↳</span><p><b>후속 질문으로 처리</b><small>이전 대화를 보고 "{result.resolved_question}"(으)로 검색</small></p></div>}<div><span>1</span><p><b>Hybrid 검색</b><small>Dense와 BM25 결과를 RRF로 결합</small></p></div>{result.method.includes("Reranking") && <div><span>2</span><p><b>정의형 조건부 리랭킹</b><small>정의 질문의 후보 조문을 Qwen으로 재정렬</small></p></div>}<div><span>{result.method.includes("Reranking") ? 3 : 2}</span><p><b>부모 조문 확장</b><small>검색 청크를 전체 조문 근거로 연결</small></p></div><div><span>{result.method.includes("Reranking") ? 4 : 3}</span><p><b>근거 기반 답변</b><small>근거에 없는 내용은 추측하지 않음</small></p></div></div>}</div>}
         </div>}
         {screen === "answer" && <form className="composer-wrap" onSubmit={submitQuestion}><div className="composer"><input aria-label="후속 질문" disabled={loading} onChange={(event) => setQuestion(event.target.value)} placeholder="후속 질문을 입력하세요" value={question} /><button aria-label="질문 보내기" className="send-button" disabled={loading} type="submit"><Icon name="send" size={17} /></button><span>AI 기본법 본문에서 근거를 찾아 답합니다</span></div></form>}
       </section>}
