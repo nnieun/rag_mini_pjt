@@ -1,11 +1,12 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
-import { ApiError, askLaw, reportUrl } from "./api";
+import { ApiError, askLaw, deleteComplianceRun, listComplianceRuns, reportUrl } from "./api";
 import { renderInline, stripHeading } from "./markdown";
 import CompliancePanel from "./compliance/CompliancePanel";
 import UsageDashboard from "./analytics/UsageDashboard";
 import ReferenceGraphPanel from "./references/ReferenceGraphPanel";
-import type { AskResponse, LawSource } from "./api";
+import type { AskResponse, ComplianceRun, LawSource } from "./api";
+import { statusLabel } from "./compliance/progress";
 
 type IconName = "archive" | "chart" | "graph" | "arrow" | "book" | "check" | "chevron" | "clock" | "close" | "collapse" | "copy" | "external" | "file" | "menu" | "message" | "plus" | "search" | "send" | "sparkle";
 
@@ -24,6 +25,12 @@ function Icon({ name, size = 18 }: { name: IconName; size?: number }) {
 
 function Citation({ sourceId, active, onClick }: { sourceId: string; active: boolean; onClick: () => void }) {
   return <button className={`citation ${active ? "citation-active" : ""}`} onClick={onClick}><Icon name="file" size={13} />{sourceId}</button>;
+}
+
+function formatRunDate(value: string) {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "";
+  return `${date.getMonth() + 1}/${date.getDate()} ${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
 }
 
 function AnswerBody({ text, selected, onCitation }: { text: string; selected: string; onCitation: (id: string, claim: string) => void }) {
@@ -96,6 +103,11 @@ type CompletionNotification = {
 
 export default function App() {
   const [mode, setMode] = useState<"qa" | "compliance" | "usage" | "references">("qa");
+  // 준수 점검 기록: 서버(compliance_runs)에 저장된 최근 점검과, 화면에 연 점검.
+  const [complianceRuns, setComplianceRuns] = useState<ComplianceRun[]>([]);
+  const [complianceView, setComplianceView] = useState<{ key: number; runId: string | null }>({ key: 0, runId: null });
+  const [activeRunId, setActiveRunId] = useState<string | null>(null);
+  const [complianceListError, setComplianceListError] = useState("");
   const [screen, setScreen] = useState<"empty" | "answer">("empty");
   const [question, setQuestion] = useState("");
   const [submittedQuestion, setSubmittedQuestion] = useState("");
@@ -307,8 +319,36 @@ export default function App() {
   };
   const confirmDelete = () => {
     if (deleteTarget === "all") clearRecentQuestions();
+    else if (deleteTarget?.startsWith("run:")) void removeComplianceRun(deleteTarget.slice(4));
     else if (deleteTarget) deleteRecentQuestion(deleteTarget);
     setDeleteTarget(null);
+  };
+  const refreshComplianceRuns = () => {
+    void listComplianceRuns()
+      .then((runs) => { setComplianceRuns(runs); setComplianceListError(""); })
+      .catch((reason: Error) => setComplianceListError(reason.message));
+  };
+  useEffect(() => {
+    if (mode === "compliance") refreshComplianceRuns();
+  }, [mode]);
+  const openComplianceRun = (runId: string | null) => {
+    setActiveRunId(runId);
+    setComplianceView((current) => ({ key: current.key + 1, runId }));
+    setMobileNavOpen(false);
+  };
+  const onComplianceChange = (run: ComplianceRun) => {
+    setActiveRunId(run.run_id);
+    setComplianceRuns((current) => [run, ...current.filter((item) => item.run_id !== run.run_id)]
+      .sort((a, b) => b.created_at.localeCompare(a.created_at)));
+  };
+  const removeComplianceRun = async (runId: string) => {
+    try {
+      await deleteComplianceRun(runId);
+      setComplianceRuns((current) => current.filter((item) => item.run_id !== runId));
+      if (activeRunId === runId) openComplianceRun(null);
+    } catch (reason) {
+      setComplianceListError((reason as Error).message);
+    }
   };
   const copyAnswer = async () => { if (!result) return; await navigator.clipboard.writeText(result.answer); setCopied(true); window.setTimeout(() => setCopied(false), 1400); };
 
@@ -326,13 +366,16 @@ export default function App() {
     <div className={`workspace ${mode !== "qa" ? "without-evidence" : screen === "empty" ? "empty-workspace" : ""} ${mode === "qa" && screen === "answer" && result?.sources.length === 0 ? "without-evidence" : ""}`}>
       <aside className={`sidebar ${mobileNavOpen ? "mobile-nav-open" : ""}`}>
         <div className="mobile-sidebar-head"><strong>법령리서치 AI</strong><button aria-label="메뉴 닫기" onClick={() => setMobileNavOpen(false)}><Icon name="close" /></button></div>
-        <button className="new-question" onClick={startNewQuestion}><Icon name="plus" />새 질문</button>
+        {mode === "compliance"
+          ? <button className="new-question" onClick={() => openComplianceRun(null)}><Icon name="plus" />새 점검</button>
+          : <button className="new-question" onClick={() => { setMode("qa"); startNewQuestion(); }}><Icon name="plus" />새 질문</button>}
         <nav className="primary-nav"><button className={`nav-item ${mode === "qa" ? "active" : ""}`} onClick={() => { setMode("qa"); setMobileNavOpen(false); }}><Icon name="message" />질문 기록</button><button className={`nav-item ${mode === "compliance" ? "active" : ""}`} onClick={() => { setMode("compliance"); setMobileNavOpen(false); }}><Icon name="check" />준수 점검</button><button className={`nav-item ${mode === "usage" ? "active" : ""}`} onClick={() => { setMode("usage"); setMobileNavOpen(false); }}><Icon name="chart" />사용량 분석</button><button className={`nav-item ${mode === "references" ? "active" : ""}`} onClick={() => { setMode("references"); setMobileNavOpen(false); }}><Icon name="graph" />조문 관계</button></nav>
-        <div className="recent-section"><div className="recent-section-head"><div className="section-label">최근 질문</div>{recentQuestions.length > 0 && <button onClick={() => setDeleteTarget("all")}>전체 삭제</button>}</div>{recentQuestions.length === 0 && <p className="recent-empty">아직 질문 기록이 없습니다.</p>}{recentQuestions.map((item) => <div className={`recent-item-row ${conversationRoot === item ? "selected" : ""}`} key={item}><button className="recent-item" onClick={() => openRecentQuestion(item)}><span>{item}</span><small className={pendingQuestions.includes(item) ? "recent-pending" : ""}>{pendingQuestions.includes(item) ? "답변 작성 중…" : "이 세션"}</small></button><button className="recent-delete" aria-label={`${item} 삭제`} title="질문 기록 삭제" onClick={() => setDeleteTarget(item)}><Icon name="close" size={14} /></button></div>)}</div>
+        {mode === "compliance" && <div className="recent-section"><div className="recent-section-head"><div className="section-label">최근 점검</div></div>{complianceListError && <p className="recent-empty">{complianceListError}</p>}{!complianceListError && complianceRuns.length === 0 && <p className="recent-empty">아직 점검 기록이 없습니다.</p>}{complianceRuns.map((item) => <div className={`recent-item-row ${activeRunId === item.run_id ? "selected" : ""}`} key={item.run_id}><button className="recent-item" onClick={() => openComplianceRun(item.run_id)}><span>{item.title || "제목 없는 점검"}</span><small className={item.status === "queued" || item.status === "running" ? "recent-pending" : ""}>{statusLabel(item.status)}{item.high_impact ? ` · 고영향 ${item.high_impact === "yes" ? "해당" : item.high_impact === "no" ? "해당 없음" : "보류"}` : ""} · {formatRunDate(item.created_at)}</small></button>{item.status !== "queued" && item.status !== "running" && <button className="recent-delete" aria-label={`${item.title ?? "점검"} 삭제`} title="점검 기록 삭제" onClick={() => setDeleteTarget(`run:${item.run_id}`)}><Icon name="close" size={14} /></button>}</div>)}</div>}
+        {mode === "qa" && <div className="recent-section"><div className="recent-section-head"><div className="section-label">최근 질문</div>{recentQuestions.length > 0 && <button onClick={() => setDeleteTarget("all")}>전체 삭제</button>}</div>{recentQuestions.length === 0 && <p className="recent-empty">아직 질문 기록이 없습니다.</p>}{recentQuestions.map((item) => <div className={`recent-item-row ${conversationRoot === item ? "selected" : ""}`} key={item}><button className="recent-item" onClick={() => openRecentQuestion(item)}><span>{item}</span><small className={pendingQuestions.includes(item) ? "recent-pending" : ""}>{pendingQuestions.includes(item) ? "답변 작성 중…" : "이 세션"}</small></button><button className="recent-delete" aria-label={`${item} 삭제`} title="질문 기록 삭제" onClick={() => setDeleteTarget(item)}><Icon name="close" size={14} /></button></div>)}</div>}
         <div className="sidebar-status"><div><span className={`status-dot ${error ? "status-error" : ""}`} />{error ? "백엔드 연결 확인 필요" : "법령 데이터 연결"}</div><p>대한민국 국가법령정보센터<br />법령 원문 기준</p></div>
       </aside>
       {mobileNavOpen && <button className="scrim" aria-label="메뉴 닫기" onClick={() => setMobileNavOpen(false)} />}
-      {mode === "references" ? <section className="conversation"><div className="conversation-inner reference-inner"><ReferenceGraphPanel /></div></section> : mode === "usage" ? <section className="conversation"><div className="conversation-inner"><UsageDashboard /></div></section> : mode === "compliance" ? <section className="conversation"><div className="conversation-inner"><CompliancePanel /></div></section> : <section className={`conversation ${screen === "empty" ? "empty-conversation" : ""}`}>
+      {mode === "references" ? <section className="conversation"><div className="conversation-inner reference-inner"><ReferenceGraphPanel /></div></section> : mode === "usage" ? <section className="conversation"><div className="conversation-inner"><UsageDashboard /></div></section> : mode === "compliance" ? <section className="conversation"><div className="conversation-inner"><CompliancePanel key={complianceView.key} initialRunId={complianceView.runId} onChange={onComplianceChange} /></div></section> : <section className={`conversation ${screen === "empty" ? "empty-conversation" : ""}`}>
         {screen === "empty" ? <div className="empty-state">
           <div className="empty-hero"><div className="empty-icon"><Icon name="book" size={25} /></div><span className="empty-eyebrow">AI 기본법 법령 리서치</span><h1>AI 기본법, 조문 근거와<br />함께 확인하세요.</h1><p>궁금한 의무나 서비스 상황을 입력하면 관련 조문을 찾아<br className="desktop-break" /> 원문과 함께 답변해 드립니다.</p></div>
           <form className="empty-search" onSubmit={submitQuestion}><div className="empty-input-wrap"><Icon name="search" size={19} /><input aria-label="새 질문" autoFocus onChange={(event) => setQuestion(event.target.value)} placeholder="궁금한 의무나 서비스 상황을 입력하세요" value={question} /><button aria-label="질문 보내기" disabled={loading} type="submit"><Icon name="send" size={17} /></button></div><div className="empty-input-meta"><span><Icon name="check" size={13} />AI 기본법 본문에서만 검색합니다</span><span>Enter로 질문하기</span></div></form>
@@ -385,13 +428,19 @@ export default function App() {
           <h2 id="delete-confirm-title">
             {deleteTarget === "all"
               ? "전체 질문을 삭제할까요?"
-              : "이 질문을 삭제할까요?"}
+              : deleteTarget.startsWith("run:") ? "이 점검 기록을 삭제할까요?" : "이 질문을 삭제할까요?"}
           </h2>
 
           <p>
             {deleteTarget === "all" ? (
               <>
                 기존 질문들이 모두 삭제됩니다.
+                <br />
+                삭제하시겠습니까?
+              </>
+            ) : deleteTarget.startsWith("run:") ? (
+              <>
+                점검 결과가 서버에서 삭제되어 다시 열 수 없습니다.
                 <br />
                 삭제하시겠습니까?
               </>

@@ -18,7 +18,14 @@ const HIGH_IMPACT_TEXT: Record<string, string> = { yes: "해당", no: "해당 �
 
 const EXAMPLE = "이력서와 자기소개서를 읽고 지원자별 직무 적합도 점수를 매겨 서류 합격 여부를 추천하는 채용 보조 AI. 국내 HR 기업이 개발해 기업 인사팀에 제공한다.";
 
-export default function CompliancePanel() {
+type Props = {
+  /** 사이드바에서 고른 지난 점검. 없으면 새 점검 화면. */
+  initialRunId?: string | null;
+  /** 점검이 시작되거나 상태가 바뀌면 호출(사이드바 목록 새로고침용). */
+  onChange?: (run: ComplianceRun) => void;
+};
+
+export default function CompliancePanel({ initialRunId = null, onChange }: Props) {
   const [description, setDescription] = useState("");
   const [file, setFile] = useState<File | null>(null);
   const [run, setRun] = useState<ComplianceRun | null>(null);
@@ -31,6 +38,24 @@ export default function CompliancePanel() {
   const source = useRef<EventSource | null>(null);
 
   useEffect(() => () => source.current?.close(), []);
+
+  // 지난 점검을 열면 저장된 결과를 불러오고, 아직 진행 중이면 진행 상황을 이어서 본다.
+  useEffect(() => {
+    if (!initialRunId) return;
+    let cancelled = false;
+    void getComplianceRun(initialRunId)
+      .then((loaded) => {
+        if (cancelled) return;
+        setRun(loaded);
+        if (!STOP_STATUSES.has(loaded.status)) follow(loaded.run_id);
+      })
+      .catch((reason: Error) => !cancelled && setError(reason.message));
+    return () => { cancelled = true; };
+  }, [initialRunId]);
+
+  useEffect(() => {
+    if (run) onChange?.(run);
+  }, [run?.run_id, run?.status]);
 
   const follow = (runId: string) => {
     source.current?.close();

@@ -30,6 +30,14 @@ RATE_LIMITED = "rate_limited"
 def error_code(error: Exception) -> str:
     return RATE_LIMITED if is_rate_limit_error(error) else type(error).__name__
 
+def run_title(description: str, filename: str | None = None, limit: int = 40) -> str:
+    """사이드바 목록에 보일 제목. 파일이면 파일 이름, 아니면 설명 첫 줄 앞부분."""
+    if filename:
+        return filename[:120]
+    first = " ".join(description.split())
+    return first if len(first) <= limit else first[: limit - 1] + "…"
+
+
 TERMINAL = {"completed", "rejected", "failed"}
 STOP_STATUSES = TERMINAL | {"awaiting_approval"}
 SCHEMA_PATH = Path(__file__).resolve().parents[1] / "docker" / "postgres-init" / "005_compliance_runs.sql"
@@ -54,6 +62,7 @@ class ComplianceRun:
     review_request: dict[str, Any] | None = None
     report_url: str | None = None
     error_code: str | None = None
+    title: str | None = None
     created_at: str = field(default_factory=_now)
     updated_at: str = field(default_factory=_now)
 
@@ -65,6 +74,8 @@ class ComplianceRunStore(Protocol):
     async def create(self, run: ComplianceRun) -> None: ...
     async def update(self, run: ComplianceRun) -> None: ...
     async def get(self, run_id: str) -> ComplianceRun | None: ...
+    async def list_recent(self, limit: int = 30) -> list[ComplianceRun]: ...
+    async def delete(self, run_id: str) -> bool: ...
 
 
 class InMemoryComplianceRunStore:
@@ -80,13 +91,19 @@ class InMemoryComplianceRunStore:
     async def get(self, run_id: str) -> ComplianceRun | None:
         return self.runs.get(run_id)
 
+    async def list_recent(self, limit: int = 30) -> list[ComplianceRun]:
+        return sorted(self.runs.values(), key=lambda run: run.created_at, reverse=True)[:limit]
+
+    async def delete(self, run_id: str) -> bool:
+        return self.runs.pop(run_id, None) is not None
+
 
 class PostgresComplianceRunStore:
     """compliance_runs table (docker/postgres-init/005_compliance_runs.sql)."""
 
     COLUMNS = (
         "id", "thread_id", "status", "source_type", "filename", "description_hash",
-        "high_impact", "confidence", "assessment", "review", "report_url", "error_code",
+        "high_impact", "confidence", "assessment", "review", "report_url", "error_code", "title",
     )
 
     def __init__(self, pool: Any):
@@ -112,7 +129,7 @@ class PostgresComplianceRunStore:
             run.high_impact, run.confidence,
             Jsonb(run.assessment) if run.assessment is not None else None,
             Jsonb(run.review) if run.review is not None else None,
-            run.report_url, run.error_code,
+            run.report_url, run.error_code, run.title,
         )
 
     async def create(self, run: ComplianceRun) -> None:
@@ -149,12 +166,36 @@ class PostgresComplianceRunStore:
             row = await cursor.fetchone()
         if row is None:
             return None
+        return self._from_row(row)
+
+    def _from_row(self, row: tuple) -> ComplianceRun:
         values = dict(zip((*self.COLUMNS, "created_at", "updated_at"), row))
         values["id"] = str(values["id"])
         values["created_at"] = values["created_at"].isoformat()
         values["updated_at"] = values["updated_at"].isoformat()
         values["review_request"] = self._review_requests.get(values["id"])
         return ComplianceRun(**values)
+
+    async def list_recent(self, limit: int = 30) -> list[ComplianceRun]:
+        async with self.pool.connection() as connection:
+            cursor = await connection.execute(
+                f"SELECT {', '.join(self.COLUMNS)}, created_at, updated_at FROM compliance_runs "
+                "ORDER BY created_at DESC LIMIT %s",
+                (limit,),
+            )
+            rows = await cursor.fetchall()
+        return [self._from_row(row) for row in rows]
+
+    async def delete(self, run_id: str) -> bool:
+        try:
+            uuid.UUID(run_id)
+        except ValueError:
+            return False
+        async with self.pool.connection() as connection:
+            cursor = await connection.execute("DELETE FROM compliance_runs WHERE id = %s", (run_id,))
+            await connection.commit()
+        self._review_requests.pop(run_id, None)
+        return cursor.rowcount > 0
 
 
 class EventHub:
@@ -270,6 +311,7 @@ class ComplianceService:
             description_hash=description_hash(text),
             source_type=source_type,
             filename=filename,
+            title=run_title(text, filename),
         )
         await self.store.create(run)
         self.events.publish(run.id, {"step": "status", "status": "queued"})
@@ -319,6 +361,19 @@ class ComplianceService:
             except Exception as error:
                 logger.warning("실행 후처리 실패 run_id=%s: %s", run.id, error)
         await self._set_status(run, status)
+
+    async def list_runs(self, limit: int = 30) -> list[ComplianceRun]:
+        return await self.store.list_recent(limit)
+
+    async def delete(self, run_id: str) -> bool:
+        """끝난 실행을 지운다. 진행 중인 실행은 지울 수 없다(ValueError)."""
+        run = await self.store.get(run_id)
+        if run is None:
+            return False
+        if run.status in {"queued", "running"}:
+            raise ValueError("진행 중인 점검은 지울 수 없습니다. 끝난 뒤에 지워 주세요.")
+        self.events.history.pop(run_id, None)
+        return await self.store.delete(run_id)
 
     async def approve(self, run_id: str, *, approved: bool, reviewer: str = "", comment: str = "") -> ComplianceRun:
         run = await self.store.get(run_id)

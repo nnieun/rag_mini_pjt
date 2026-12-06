@@ -10,7 +10,7 @@ GET  /agents/compliance/runs/{run_id}/events   progress as Server-Sent Events
 import os
 from typing import Any
 
-from fastapi import APIRouter, File, HTTPException, Request, UploadFile
+from fastapi import APIRouter, File, HTTPException, Query, Request, Response, UploadFile
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
@@ -42,6 +42,7 @@ class ComplianceRunResponse(BaseModel):
     review_request: dict[str, Any] | None = None
     report_url: str | None = None
     error_code: str | None = None
+    title: str | None = None
     created_at: str
     updated_at: str
     events_url: str
@@ -87,6 +88,23 @@ async def create_run_from_file(request: Request, file: UploadFile = File(...)) -
     except ValueError as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
     return _response(run)
+
+
+@router.get("/runs", response_model=list[ComplianceRunResponse])
+async def list_runs(request: Request, limit: int = Query(30, ge=1, le=100)) -> list[ComplianceRunResponse]:
+    """최근 점검 목록(최신순). 사이드바에서 지난 점검을 다시 열 때 쓴다."""
+    return [_response(run) for run in await _service(request).list_runs(limit)]
+
+
+@router.delete("/runs/{run_id}", status_code=204)
+async def delete_run(run_id: str, request: Request) -> Response:
+    try:
+        deleted = await _service(request).delete(run_id)
+    except ValueError as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
+    if not deleted:
+        raise HTTPException(status_code=404, detail="실행을 찾을 수 없습니다.")
+    return Response(status_code=204)
 
 
 @router.get("/runs/{run_id}", response_model=ComplianceRunResponse)

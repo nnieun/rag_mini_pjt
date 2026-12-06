@@ -127,6 +127,7 @@ export type ComplianceRun = {
   review_request: { reasons: string[]; confidence: number; citation_errors: string[] } | null;
   report_url: string | null;
   error_code: string | null;
+  title: string | null;
   created_at: string;
   updated_at: string;
   events_url: string;
@@ -164,6 +165,15 @@ export async function decideComplianceRun(runId: string, approved: boolean, revi
     body: JSON.stringify({ approved, reviewer, comment }),
   });
   return parseJson<ComplianceRun>(response);
+}
+
+export async function listComplianceRuns(limit = 30): Promise<ComplianceRun[]> {
+  return parseJson<ComplianceRun[]>(await fetch(`${API_BASE_URL}/agents/compliance/runs?limit=${limit}`));
+}
+
+export async function deleteComplianceRun(runId: string): Promise<void> {
+  const response = await fetch(`${API_BASE_URL}/agents/compliance/runs/${runId}`, { method: "DELETE" });
+  if (!response.ok) throw await errorFromResponse(response);
 }
 
 export function complianceEventsUrl(runId: string) {

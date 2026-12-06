@@ -510,7 +510,9 @@ RAG_TRUST_FORWARDED_FOR=false     # 리버스 프록시 뒤라면 true
 | `GET` | `/reports/{파일}.pdf` | 생성된 보고서 다운로드 |
 | `POST` | `/agents/compliance/runs` | 준수 점검 시작 (텍스트) |
 | `POST` | `/agents/compliance/runs/upload` | 준수 점검 시작 (파일) |
+| `GET` | `/agents/compliance/runs` | 최근 점검 목록 (사이드바) |
 | `GET` | `/agents/compliance/runs/{id}` | 점검 상태·결과 |
+| `DELETE` | `/agents/compliance/runs/{id}` | 끝난 점검 기록 삭제 |
 | `GET` | `/agents/compliance/runs/{id}/events` | 진행 상황 SSE |
 | `POST` | `/agents/compliance/runs/{id}/approve` | 승인·반려 |
 | `POST` | `/analytics/ask` | 사용량 분석 질문 |
@@ -583,6 +585,7 @@ MCP 서버(stdio, HTTP `/mcp`, 토큰·호스트 제한), MCP 호출 기록, 외
 - 요청이 몰릴 때 "현재 사용량이 많습니다" 안내로 막는 과부하 보호를 넣었다. (#48)
 - 후속 질문에 검색 결과만 다시 늘어놓던 문제를 고쳤다. 이제 답변 모델이 사용자가 실제로 쓴 후속 질문과 이전 대화를 함께 보고, "네/아니요, 이전 답변과 이런 점이 다릅니다"부터 답한다. 답변 속 `**굵게**`도 기호 그대로가 아니라 굵은 글씨로 보인다. (#49) 다른 대화에 갔다가 돌아와도 후속 질문까지 그대로 남는다. (#49)
 - 준수 점검이 출력 길이 한도에 걸려 규칙 기반 판정으로 떨어지던 문제를 고쳤다. 점검 전용 한도 `RAG_COMPLIANCE_MAX_TOKENS`(기본 4096)를 두고, 그래도 규칙 기반으로 떨어지면 보고서와 서버 로그에 원인을 남긴다. (#51)
+- 사이드바 목록을 탭별로 나눴다. 질문 기록 탭에는 최근 질문, 준수 점검 탭에는 최근 점검이 보이고, 지난 점검을 눌러 결과·승인·PDF를 다시 볼 수 있다. (#52)
 - 질문을 보내자마자 사이드바 최근 질문에 "답변 작성 중…"으로 올라간다. 다른 질문을 보다가 다시 눌러도 요청을 또 보내지 않고 진행 중인 답변을 이어서 기다린다. (#50)
 
 전체 목록은 [CHANGELOG](CHANGELOG.md)에 있다.

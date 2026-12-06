@@ -19,6 +19,10 @@ CREATE TABLE IF NOT EXISTS compliance_runs (
     updated_at timestamptz NOT NULL DEFAULT now()
 );
 
+-- 사이드바 점검 목록에 보여 줄 짧은 제목(파일 이름 또는 설명 앞부분). 기존 테이블에도 붙도록 ALTER로 추가.
+ALTER TABLE compliance_runs ADD COLUMN IF NOT EXISTS title varchar(120);
+CREATE INDEX IF NOT EXISTS ix_compliance_runs_created ON compliance_runs (created_at DESC);
+
 CREATE INDEX IF NOT EXISTS ix_compliance_runs_status_created ON compliance_runs (status, created_at DESC);
 
 COMMIT;
