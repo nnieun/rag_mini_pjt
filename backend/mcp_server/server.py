@@ -212,6 +212,7 @@ def build_server(
     compliance_factory: Callable[[Any], Any] | None = None,
     public_base_url: str | None = None,
     compliance_wait_seconds: float = 240.0,
+    analytics_factory: Callable[[], Any] | None = None,
     **settings: Any,
 ) -> FastMCP:
     """Build the MCP server.
@@ -220,6 +221,8 @@ def build_server(
     `async answer(question) -> AnswerResult`; by default it is `LangGraphRAG`.
     `compliance_factory(pipeline)` returns the `ComplianceService` used by
     `create_compliance_report`; by default a service with an in-memory run store.
+    `analytics_factory()` returns the `AnalyticsService` behind `query_usage` (or None
+    while it is unavailable); without a factory the tool is not registered.
     `trace_sink(trace)` receives every finished tool-call trace (for example to save it
     in PostgreSQL); it may be sync or async and must not raise.
     Extra keyword arguments go to `FastMCP` (for example the HTTP transport settings).
@@ -370,6 +373,31 @@ def build_server(
                     run = await service.create_run(service_description, source_type="mcp")
                     run = await wait_for_run(service, run.id, timeout=compliance_wait_seconds)
             return compliance_result(run, base_url)
+
+    if analytics_factory is not None and _env_flag("RAG_MCP_ANALYTICS_ENABLED", True):
+
+        @server.tool()
+        async def query_usage(
+            question: Annotated[
+                str, Field(min_length=2, max_length=500, description="서비스 사용량에 대한 질문")
+            ],
+        ) -> dict[str, Any]:
+            """이 법령 QA 서비스의 사용량·오류·토큰·컴플라이언스 실행 기록을 자연어로 조회한다.
+            질문은 읽기 전용 SELECT 하나로 바뀌어 실행되고, SQL과 결과 행, 요약을 돌려준다.
+            예: '최근 7일 도구별 실패율', '어제 MCP로 들어온 요청 수'."""
+            async with mcp_trace("QueryUsage", trace_sink):
+                service = analytics_factory()
+                if service is None:
+                    return {
+                        "ok": False,
+                        "summary": "사용량 분석을 사용할 수 없습니다. 서버의 ANALYTICS_DATABASE_URL 설정을 확인하세요.",
+                    }
+                result = await service.ask(question, channel="mcp")
+            # MCP 응답이 너무 커지지 않게 행 수를 줄인다.
+            rows = result.get("rows") or []
+            result["rows"] = rows[:100]
+            result["truncated"] = len(rows) > 100
+            return result
 
     server.pipeline = pipeline  # type: ignore[attr-defined]
     return server

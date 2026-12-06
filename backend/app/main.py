@@ -12,6 +12,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+from agents.analytics import open_analytics_service
 from agents.compliance_graph import ComplianceAgent
 from agents.compliance_report import chain_hooks, notify_on_finish, report_on_completion
 from agents.compliance_runs import (
@@ -19,6 +20,7 @@ from agents.compliance_runs import (
     InMemoryComplianceRunStore,
     PostgresComplianceRunStore,
 )
+from app.analytics_api import router as analytics_router
 from app.compliance_api import router as compliance_router
 from common.answer_cache import PostgresAnswerCache
 from common.notifier import notifier_from_env
@@ -93,7 +95,7 @@ class HealthResponse(BaseModel):
     total_chunks: int
 
 
-TRACED_PATHS = {"/ask", "/documents/extract", "/documents/summarize"}
+TRACED_PATHS = {"/ask", "/documents/extract", "/documents/summarize", "/analytics/ask"}
 
 
 def _env_flag(name: str, default: bool) -> bool:
@@ -243,6 +245,10 @@ def create_app(
             trace_sink=lambda trace: _schedule_trace_write(app, trace),
         )
         app.state.pending_trace_writes = set()
+        analytics_service = None
+        if _env_flag("RAG_ANALYTICS_ENABLED", True):
+            analytics_service = await open_analytics_service(getattr(pipeline, "llm", None))
+        app.state.analytics_service = analytics_service
         try:
             async with AsyncExitStack() as stack:
                 if mcp_server is not None:
@@ -250,6 +256,8 @@ def create_app(
                 yield
         finally:
             await app.state.compliance_service.close()
+            if analytics_service is not None:
+                await analytics_service.close()
             if isinstance(compliance_store, PostgresComplianceRunStore):
                 await compliance_store.close()
             pending = app.state.pending_trace_writes
@@ -279,6 +287,7 @@ def create_app(
         )
         application.router.routes.append(mcp_route(mcp_server))
     application.include_router(compliance_router)
+    application.include_router(analytics_router)
     report_dir = Path(__file__).resolve().parents[1] / "generated_reports"
     report_dir.mkdir(parents=True, exist_ok=True)
     application.mount("/reports", StaticFiles(directory=report_dir), name="reports")
