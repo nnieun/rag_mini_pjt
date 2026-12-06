@@ -2,14 +2,15 @@ import { useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import { askLaw, reportUrl } from "./api";
 import CompliancePanel from "./compliance/CompliancePanel";
+import UsageDashboard from "./analytics/UsageDashboard";
 import type { AskResponse, LawSource } from "./api";
 
-type IconName = "archive" | "arrow" | "book" | "check" | "chevron" | "clock" | "close" | "collapse" | "copy" | "external" | "file" | "menu" | "message" | "plus" | "search" | "send" | "sparkle";
+type IconName = "archive" | "chart" | "arrow" | "book" | "check" | "chevron" | "clock" | "close" | "collapse" | "copy" | "external" | "file" | "menu" | "message" | "plus" | "search" | "send" | "sparkle";
 
 const iconPaths: Record<IconName, ReactNode> = {
   archive: <><path d="M3 6h18" /><path d="M5 6v14h14V6" /><path d="M9 10h6" /></>, arrow: <path d="m9 18 6-6-6-6" />,
   book: <><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" /><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2Z" /></>, check: <path d="m5 12 4 4L19 6" />,
-  chevron: <path d="m9 18 6-6-6-6" />, clock: <><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></>, close: <><path d="m6 6 12 12" /><path d="m18 6-12 12" /></>, collapse: <path d="m15 18-6-6 6-6" />,
+  chart: <><path d="M4 20V10" /><path d="M10 20V4" /><path d="M16 20v-7" /><path d="M3 20h18" /></>, chevron: <path d="m9 18 6-6-6-6" />, clock: <><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></>, close: <><path d="m6 6 12 12" /><path d="m18 6-12 12" /></>, collapse: <path d="m15 18-6-6 6-6" />,
   copy: <><rect x="8" y="8" width="11" height="11" rx="2" /><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2" /></>, external: <><path d="M15 4h5v5" /><path d="m20 4-9 9" /><path d="M18 13v6a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h6" /></>,
   file: <><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z" /><path d="M14 2v6h6" /></>, menu: <path d="M4 7h16M4 12h16M4 17h16" />, message: <><path d="M21 15a4 4 0 0 1-4 4H8l-5 3V7a4 4 0 0 1 4-4h10a4 4 0 0 1 4 4Z" /></>, plus: <path d="M12 5v14M5 12h14" />,
   search: <><circle cx="11" cy="11" r="7" /><path d="m20 20-4-4" /></>, send: <><path d="m22 2-7 20-4-9-9-4Z" /><path d="M22 2 11 13" /></>, sparkle: <><path d="m12 3 1.3 3.7L17 8l-3.7 1.3L12 13l-1.3-3.7L7 8l3.7-1.3Z" /></>,
@@ -92,7 +93,7 @@ type CompletionNotification = {
 };
 
 export default function App() {
-  const [mode, setMode] = useState<"qa" | "compliance">("qa");
+  const [mode, setMode] = useState<"qa" | "compliance" | "usage">("qa");
   const [screen, setScreen] = useState<"empty" | "answer">("empty");
   const [question, setQuestion] = useState("");
   const [submittedQuestion, setSubmittedQuestion] = useState("");
@@ -244,16 +245,16 @@ export default function App() {
 
   return <main className="app-shell">
     <header className="topbar"><div className="brand-block"><button className="mobile-icon-button" aria-label="메뉴 열기" onClick={() => setMobileNavOpen(true)}><Icon name="menu" size={20} /></button><div className="brand-mark"><Icon name="book" size={19} /></div><strong className="brand-name">법령리서치 AI</strong></div><div className="source-meta"><span><b>검색 대상</b> AI 기본법 본문</span><i /><span><b>법령 시행일</b> 2026. 7. 21.</span></div></header>
-    <div className={`workspace ${mode === "compliance" ? "without-evidence" : screen === "empty" ? "empty-workspace" : ""} ${mode === "qa" && screen === "answer" && result?.sources.length === 0 ? "without-evidence" : ""}`}>
+    <div className={`workspace ${mode !== "qa" ? "without-evidence" : screen === "empty" ? "empty-workspace" : ""} ${mode === "qa" && screen === "answer" && result?.sources.length === 0 ? "without-evidence" : ""}`}>
       <aside className={`sidebar ${mobileNavOpen ? "mobile-nav-open" : ""}`}>
         <div className="mobile-sidebar-head"><strong>법령리서치 AI</strong><button aria-label="메뉴 닫기" onClick={() => setMobileNavOpen(false)}><Icon name="close" /></button></div>
         <button className="new-question" onClick={startNewQuestion}><Icon name="plus" />새 질문</button>
-        <nav className="primary-nav"><button className={`nav-item ${mode === "qa" ? "active" : ""}`} onClick={() => { setMode("qa"); setMobileNavOpen(false); }}><Icon name="message" />질문 기록</button><button className={`nav-item ${mode === "compliance" ? "active" : ""}`} onClick={() => { setMode("compliance"); setMobileNavOpen(false); }}><Icon name="check" />준수 점검</button></nav>
+        <nav className="primary-nav"><button className={`nav-item ${mode === "qa" ? "active" : ""}`} onClick={() => { setMode("qa"); setMobileNavOpen(false); }}><Icon name="message" />질문 기록</button><button className={`nav-item ${mode === "compliance" ? "active" : ""}`} onClick={() => { setMode("compliance"); setMobileNavOpen(false); }}><Icon name="check" />준수 점검</button><button className={`nav-item ${mode === "usage" ? "active" : ""}`} onClick={() => { setMode("usage"); setMobileNavOpen(false); }}><Icon name="chart" />사용량 분석</button></nav>
         <div className="recent-section"><div className="recent-section-head"><div className="section-label">최근 질문</div>{recentQuestions.length > 0 && <button onClick={() => setDeleteTarget("all")}>전체 삭제</button>}</div>{recentQuestions.length === 0 && <p className="recent-empty">아직 질문 기록이 없습니다.</p>}{recentQuestions.map((item) => <div className={`recent-item-row ${conversationRoot === item ? "selected" : ""}`} key={item}><button className="recent-item" onClick={() => void runQuestion(item)}><span>{item}</span><small>이 세션</small></button><button className="recent-delete" aria-label={`${item} 삭제`} title="질문 기록 삭제" onClick={() => setDeleteTarget(item)}><Icon name="close" size={14} /></button></div>)}</div>
         <div className="sidebar-status"><div><span className={`status-dot ${error ? "status-error" : ""}`} />{error ? "백엔드 연결 확인 필요" : "법령 데이터 연결"}</div><p>대한민국 국가법령정보센터<br />법령 원문 기준</p></div>
       </aside>
       {mobileNavOpen && <button className="scrim" aria-label="메뉴 닫기" onClick={() => setMobileNavOpen(false)} />}
-      {mode === "compliance" ? <section className="conversation"><div className="conversation-inner"><CompliancePanel /></div></section> : <section className={`conversation ${screen === "empty" ? "empty-conversation" : ""}`}>
+      {mode === "usage" ? <section className="conversation"><div className="conversation-inner"><UsageDashboard /></div></section> : mode === "compliance" ? <section className="conversation"><div className="conversation-inner"><CompliancePanel /></div></section> : <section className={`conversation ${screen === "empty" ? "empty-conversation" : ""}`}>
         {screen === "empty" ? <div className="empty-state">
           <div className="empty-hero"><div className="empty-icon"><Icon name="book" size={25} /></div><span className="empty-eyebrow">AI 기본법 법령 리서치</span><h1>AI 기본법, 조문 근거와<br />함께 확인하세요.</h1><p>궁금한 의무나 서비스 상황을 입력하면 관련 조문을 찾아<br className="desktop-break" /> 원문과 함께 답변해 드립니다.</p></div>
           <form className="empty-search" onSubmit={submitQuestion}><div className="empty-input-wrap"><Icon name="search" size={19} /><input aria-label="새 질문" autoFocus onChange={(event) => setQuestion(event.target.value)} placeholder="궁금한 의무나 서비스 상황을 입력하세요" value={question} /><button aria-label="질문 보내기" disabled={loading} type="submit"><Icon name="send" size={17} /></button></div><div className="empty-input-meta"><span><Icon name="check" size={13} />AI 기본법 본문에서만 검색합니다</span><span>Enter로 질문하기</span></div></form>
