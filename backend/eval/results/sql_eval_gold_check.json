@@ -1,0 +1,41 @@
+{
+  "cases": 30,
+  "execution_success": 1.0,
+  "execution_accuracy": 1.0,
+  "avg_attempts": 1.0,
+  "regenerated": 0,
+  "by_category": {
+    "cache": {
+      "cases": 1,
+      "execution_success": 1.0,
+      "execution_accuracy": 1.0
+    },
+    "compliance": {
+      "cases": 4,
+      "execution_success": 1.0,
+      "execution_accuracy": 1.0
+    },
+    "errors": {
+      "cases": 6,
+      "execution_success": 1.0,
+      "execution_accuracy": 1.0
+    },
+    "latency": {
+      "cases": 5,
+      "execution_success": 1.0,
+      "execution_accuracy": 1.0
+    },
+    "tokens": {
+      "cases": 6,
+      "execution_success": 1.0,
+      "execution_accuracy": 1.0
+    },
+    "volume": {
+      "cases": 8,
+      "execution_success": 1.0,
+      "execution_accuracy": 1.0
+    }
+  },
+  "mode": "gold",
+  "model": "gold"
+}
